@@ -1,0 +1,22 @@
+[
+    {
+        "Author":  "Nuko（原作）与本地版维护者",
+        "Name":  "S怪触发小助手（本地版）",
+        "Punchline":  "本机击杀计数、触发物品舍弃和熊站狩猎查询",
+        "Description":  "记录自己和召唤物击杀的触发怪，按地图拆分和舍弃触发物品，查询熊站的刷新窗口与候选点位。输入 /huntlocal 打开。",
+        "InternalName":  "RankSSpawnHelperLocal",
+        "AssemblyVersion":  "1.0.0",
+        "ApplicableVersion":  "any",
+        "DalamudApiLevel":  15,
+        "Tags":  [
+                     "狩猎",
+                     "S怪",
+                     "触发"
+                 ],
+        "IsHide":  false,
+        "IsTestingExclusive":  false,
+        "DownloadLinkInstall":  "https://eukras1a.github.io/RankSHelper/RankSSpawnHelperLocal-1.0.0.zip",
+        "DownloadLinkUpdate":  "https://eukras1a.github.io/RankSHelper/RankSSpawnHelperLocal-1.0.0.zip",
+        "LastUpdate":  1796539810
+    }
+]
