@@ -12,7 +12,7 @@ public sealed class Configuration : IPluginConfiguration
     public int Repeats { get; set; } = 1;
     public int LochsItemsPerRound { get; set; } = 1;
     public HashSet<uint> DiscardItems { get; set; } = [];
-    public bool QueryOnZoneChange { get; set; }
-    public bool ShowPointsOnZoneChange { get; set; }
+    public bool QueryOnZoneChange { get; set; } = true;
+    public bool ShowPointsOnZoneChange { get; set; } = true;
     internal void Save() => Services.Plugin.SavePluginConfig(this);
 }

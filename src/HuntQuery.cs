@@ -16,7 +16,10 @@ internal sealed class HuntQuery : IDisposable
     private readonly HttpClient http = new() { BaseAddress = BearTracker.BaseAddress, Timeout = TimeSpan.FromSeconds(8) };
     private readonly BearTracker bear;
     private CancellationTokenSource lifetime = new();
+    private CancellationTokenSource visit = new();
     private Zone previousZone;
+    private QueryKey? pendingEntryStatus;
+    private (QueryKey Key, string World, string Phase)? pendingEntryMap;
     private uint worldsFor;
     private GameWorld[] worlds = [];
     private int selectedHunt;
@@ -25,10 +28,10 @@ internal sealed class HuntQuery : IDisposable
     private bool allWorlds;
     private Task<QueryResult[]>? statusTask;
     private QueryKey? requested;
-    private Zone? automaticZone;
+    private CancellationToken? automaticStatus;
     private QueryResult[] results = [];
-    private Task<SpawnPoint[]>? pointsTask;
-    private (QueryKey Key, string World, Zone? Automatic)? requestedPoints;
+    private Task<(SpawnPoint[] Points, string? Error)>? pointsTask;
+    private (QueryKey Key, string World, CancellationToken? Automatic)? requestedPoints;
     private string message = "";
 
     internal HuntQuery(Configuration config, HuntCatalog catalog, HuntMapWindow map)
@@ -42,11 +45,11 @@ internal sealed class HuntQuery : IDisposable
     internal void Draw()
     {
         var auto = config.QueryOnZoneChange;
-        if (ImGui.Checkbox("换图时查询本图刷新窗口", ref auto)) { config.QueryOnZoneChange = auto; config.Save(); }
+        if (ImGui.Checkbox("进图时查询触发状态并在聊天栏提示", ref auto)) { config.QueryOnZoneChange = auto; config.Save(); }
         if (auto)
         {
             var autoPoints = config.ShowPointsOnZoneChange;
-            if (ImGui.Checkbox("同时打开候选点位", ref autoPoints)) { config.ShowPointsOnZoneChange = autoPoints; config.Save(); }
+            if (ImGui.Checkbox("可触发时弹出候选点位", ref autoPoints)) { config.ShowPointsOnZoneChange = autoPoints; config.Save(); }
         }
         if (!Services.Client.IsLoggedIn || catalog.Hunts.Length == 0)
         { ImGui.TextUnformatted("登录角色后可查询支持的 S 怪。"); return; }
@@ -75,31 +78,36 @@ internal sealed class HuntQuery : IDisposable
                 { selectedWorld = world.Id; allWorlds = false; }
             ImGui.EndCombo();
         }
-        if (ImGui.InputInt("分线（0 为无线）", ref selectedInstance)) selectedInstance = Math.Clamp(selectedInstance, 0, 9);
+        if (ImGui.BeginCombo("查询范围", selectedInstance == 0 ? "默认" : $"{selectedInstance} 线"))
+        {
+            if (ImGui.Selectable("默认", selectedInstance == 0)) selectedInstance = 0;
+            for (var line = 1; line <= 9; line++)
+                if (ImGui.Selectable($"{line} 线", selectedInstance == line)) selectedInstance = line;
+            ImGui.EndCombo();
+        }
         ImGui.BeginDisabled(statusTask != null);
         if (ImGui.Button("查询刷新窗口"))
             StartStatus(new(catalog.Hunts[selectedHunt], (uint)selectedInstance),
-                allWorlds ? worlds.Select(w => w.Name).ToArray() : [catalog.WorldName(selectedWorld)], null);
+                allWorlds ? worlds.Select(w => w.Name).ToArray() : [catalog.WorldName(selectedWorld)]);
         ImGui.EndDisabled();
         ImGui.SameLine();
         ImGui.BeginDisabled(pointsTask != null || allWorlds);
         if (ImGui.Button("查询候选点位"))
-            StartPoints(new(catalog.Hunts[selectedHunt], (uint)selectedInstance), catalog.WorldName(selectedWorld), null);
+            StartPoints(new(catalog.Hunts[selectedHunt], (uint)selectedInstance), catalog.WorldName(selectedWorld));
         ImGui.EndDisabled();
         if (statusTask != null || pointsTask != null) ImGui.TextUnformatted("正在查询熊站…");
         if (message.Length > 0) ImGui.TextWrapped(message);
         if (requested == null || results.Length == 0) return;
         ImGui.Separator();
-        ImGui.TextUnformatted($"{requested.Hunt.Name} · {LineName(requested.Instance)}");
+        ImGui.TextUnformatted(Zone.WithInstance(requested.Hunt.Name, requested.Instance));
         foreach (var row in results)
         {
             ImGui.TextUnformatted(row.World);
             if (row.Status is not { } status) { ImGui.TextWrapped(row.Error ?? "查询失败"); continue; }
             var earliest = DateTimeOffset.FromUnixTimeMilliseconds((long)status.ExpectMinTime).ToLocalTime();
             var latest = DateTimeOffset.FromUnixTimeMilliseconds((long)status.ExpectMaxTime).ToLocalTime();
-            ImGui.TextUnformatted($"{earliest:MM-dd HH:mm} 至 {latest:MM-dd HH:mm} · {Phase(status)}");
-            if (status.Missing != 0) ImGui.TextUnformatted("熊站标记为丢失");
-            if (ImGui.SmallButton($"查看点位##{row.World}") && pointsTask == null) StartPoints(requested, row.World, null);
+            ImGui.TextUnformatted($"{earliest:MM-dd HH:mm} 至 {latest:MM-dd HH:mm} · {status.Phase(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())}");
+            if (ImGui.SmallButton($"查看点位##{row.World}") && pointsTask == null) StartPoints(requested, row.World);
         }
     }
 
@@ -108,44 +116,71 @@ internal sealed class HuntQuery : IDisposable
         if (!Services.Client.IsLoggedIn) { Services.Print("请先登录角色。"); return; }
         var zone = Services.CurrentZone;
         if (catalog.ForTerritory(zone.Territory) is not { } hunt) { Services.Print("当前地图没有可查询的 S 怪。"); return; }
-        if (pointsTask == null) StartPoints(new(hunt, zone.Instance), catalog.WorldName(zone.World), null);
+        if (pointsTask == null) StartPoints(new(hunt, zone.Instance), catalog.WorldName(zone.World));
     }
 
     internal void Update()
     {
+        if (Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51]) return;
         var zone = Services.Client.IsLoggedIn ? Services.CurrentZone : default;
+        if (zone != previousZone) EnterZone(zone);
+        var autoMapEnabled = config.QueryOnZoneChange && config.ShowPointsOnZoneChange;
+        if (!autoMapEnabled) map.CloseAutomatic();
+
         if (pointsTask is { IsCompleted: true } finishedPoints && requestedPoints is { } pointKey)
         {
             pointsTask = null;
-            try
+            var (points, error) = finishedPoints.GetAwaiter().GetResult();
+            if (zone.World != 0 && (pointKey.Automatic == null || (autoMapEnabled && !pointKey.Automatic.Value.IsCancellationRequested)))
             {
-                var points = finishedPoints.GetAwaiter().GetResult();
-                if (zone.World != 0 && (!pointKey.Automatic.HasValue || pointKey.Automatic == zone))
-                    map.ShowPoints(pointKey.Key, pointKey.World, points);
+                if (error != null)
+                {
+                    message = error;
+                    Services.Print(error);
+                }
+                if (pointKey.Automatic != null || error == null)
+                {
+                    if (pointKey.Automatic == null) map.OpenMap(pointKey.Key, pointKey.World);
+                    map.SetPoints(points, error);
+                }
             }
-            catch (Exception ex) { ReportError(ex); }
         }
         if (statusTask is { IsCompleted: true } finishedStatus && requested != null)
         {
             statusTask = null;
             var rows = finishedStatus.GetAwaiter().GetResult();
-            if (automaticZone == null || automaticZone == zone)
+            if (automaticStatus == null || (config.QueryOnZoneChange && !automaticStatus.Value.IsCancellationRequested))
             {
                 results = rows;
-                if (automaticZone != null && rows.FirstOrDefault() is { } row)
-                {
-                    if (row.Status is { } status)
-                    {
-                        Services.Print($"{row.World} {LineName(requested.Instance)} · {requested.Hunt.Name} · {Phase(status)}");
-                        if (config.ShowPointsOnZoneChange && pointsTask == null) StartPoints(requested, row.World, zone);
-                    }
-                    else Services.Print(row.Error ?? "熊站查询失败");
-                }
+                if (automaticStatus != null && rows.FirstOrDefault() is { } row) NotifyOnEntry(requested, row);
             }
         }
-        if (zone == previousZone || Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51]) return;
-        if (zone.World != 0 && config.QueryOnZoneChange && statusTask != null) return;
+
+        if (statusTask == null && pendingEntryStatus is { } key)
+        {
+            pendingEntryStatus = null;
+            if (config.QueryOnZoneChange) StartStatus(key, [catalog.WorldName(zone.World)], visit.Token);
+        }
+        if (pointsTask == null && pendingEntryMap is { } popup)
+        {
+            pendingEntryMap = null;
+            if (autoMapEnabled)
+            {
+                map.OpenMap(popup.Key, popup.World, popup.Phase);
+                StartPoints(popup.Key, popup.World, visit.Token);
+            }
+        }
+    }
+
+    private void EnterZone(Zone zone)
+    {
+        visit.Cancel();
+        visit.Dispose();
+        visit = new();
         previousZone = zone;
+        pendingEntryStatus = null;
+        pendingEntryMap = null;
+        map.CloseAutomatic();
         if (zone.World == 0) { results = []; map.IsOpen = false; return; }
         var here = catalog.ForTerritory(zone.Territory);
         if (here == null) return;
@@ -153,16 +188,26 @@ internal sealed class HuntQuery : IDisposable
         if (idx >= 0) selectedHunt = idx;
         selectedInstance = (int)zone.Instance;
         selectedWorld = zone.World;
-        if (config.QueryOnZoneChange) StartStatus(new(here, zone.Instance), [catalog.WorldName(zone.World)], zone);
+        if (config.QueryOnZoneChange) pendingEntryStatus = new(here, zone.Instance);
     }
 
-    private void StartStatus(QueryKey query, string[] worlds, Zone? fromZone)
+    private void NotifyOnEntry(QueryKey key, QueryResult row)
+    {
+        var location = Zone.WithInstance($"{row.World} · {catalog.ZoneName(key.Hunt.Territory)}", key.Instance);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var phase = row.Status?.Phase(now) ?? row.Error ?? "熊站查询失败";
+        Services.Print($"{location} · {key.Hunt.Name} · {phase}");
+        if (row.Status?.CanTrigger(now) == true && config.ShowPointsOnZoneChange)
+            pendingEntryMap = (key, row.World, phase);
+    }
+
+    private void StartStatus(QueryKey query, string[] worlds, CancellationToken? automatic = null)
     {
         requested = query;
         results = [];
         message = "";
-        automaticZone = fromZone;
-        statusTask = Task.WhenAll(worlds.Select(world => FetchOne(query, world, lifetime.Token)));
+        automaticStatus = automatic;
+        statusTask = Task.WhenAll(worlds.Select(world => FetchOne(query, world, automatic ?? lifetime.Token)));
     }
 
     private async Task<QueryResult> FetchOne(QueryKey query, string world, CancellationToken token)
@@ -171,28 +216,20 @@ internal sealed class HuntQuery : IDisposable
         catch (Exception ex) { return new(world, null, ErrorText(ex)); }
     }
 
-    private void StartPoints(QueryKey key, string world, Zone? fromZone)
+    private void StartPoints(QueryKey key, string world, CancellationToken? automatic = null)
     {
         message = "";
-        requestedPoints = (key, world, fromZone);
-        pointsTask = bear.Points(world, key.Hunt.BearKey, key.Instance, lifetime.Token);
+        requestedPoints = (key, world, automatic);
+        pointsTask = FetchPoints(key, world, automatic ?? lifetime.Token);
     }
 
-    private void ReportError(Exception ex)
+    private async Task<(SpawnPoint[] Points, string? Error)> FetchPoints(QueryKey key, string world, CancellationToken token)
     {
-        message = ErrorText(ex);
-        Services.Print(message);
+        try { return (await bear.Points(world, key.Hunt.BearKey, key.Instance, token).ConfigureAwait(false), null); }
+        catch (Exception ex) { return ([], ErrorText(ex)); }
     }
 
     private static string ErrorText(Exception ex) => ex is OperationCanceledException ? "熊站查询超时，可重新查询。" : $"熊站查询失败，{ex.Message}";
-    internal static string LineName(uint line) => line == 0 ? "无线" : $"{line} 线";
-    private static string Phase(HuntStatus status)
-    {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (now < status.ExpectMinTime) return "冷却中";
-        if (now >= status.ExpectMaxTime) return "已进入强制期";
-        return $"刷新窗口进度 {(now - status.ExpectMinTime) / (status.ExpectMaxTime - status.ExpectMinTime):P0}";
-    }
 
     internal void Logout()
     {
@@ -203,17 +240,17 @@ internal sealed class HuntQuery : IDisposable
         pointsTask = null;
         requested = null;
         requestedPoints = null;
-        automaticZone = null;
-        results = [];
-        previousZone = default;
+        automaticStatus = null;
         message = "";
-        map.IsOpen = false;
+        EnterZone(default);
     }
 
     public void Dispose()
     {
         lifetime.Cancel();
         lifetime.Dispose();
+        visit.Cancel();
+        visit.Dispose();
         http.Dispose();
     }
 }
@@ -222,25 +259,41 @@ internal sealed class HuntMapWindow(HuntCatalog catalog) : Window("候选点位#
 {
     private QueryKey? query;
     private string world = "";
+    private string? triggerPhase;
+    private string pointsMessage = "";
     private SpawnPoint[] points = [];
     private int selected = -1;
 
-    internal void ShowPoints(QueryKey key, string worldName, SpawnPoint[] data)
+    internal void OpenMap(QueryKey key, string worldName, string? phase = null)
     {
         query = key;
         world = worldName;
-        points = data;
+        triggerPhase = phase;
+        pointsMessage = "正在查询熊站候选点位…";
+        points = [];
         selected = -1;
         SizeCondition = ImGuiCond.FirstUseEver;
         Size = new Vector2(700, 510);
         IsOpen = true;
     }
 
+    internal void SetPoints(SpawnPoint[] data, string? error = null)
+    {
+        points = data;
+        pointsMessage = error ?? "熊站当前没有候选点位。";
+    }
+
+    internal void CloseAutomatic()
+    {
+        if (triggerPhase != null) IsOpen = false;
+    }
+
     public override void Draw()
     {
         if (query == null) return;
-        ImGui.TextUnformatted($"{world} · {HuntQuery.LineName(query.Instance)} · {query.Hunt.Name}");
-        if (points.Length == 0) { ImGui.TextUnformatted("熊站当前没有候选点位。"); return; }
+        ImGui.TextUnformatted(Zone.WithInstance($"{world} · {query.Hunt.Name}", query.Instance));
+        if (triggerPhase != null) ImGui.TextUnformatted(triggerPhase);
+        if (points.Length == 0) { ImGui.TextWrapped(pointsMessage); return; }
         var territory = query.Hunt.Territory;
         var info = catalog.Map(territory);
         if (info != null && Services.Textures.GetFromGame(info.Texture).GetWrapOrDefault() is { } texture)

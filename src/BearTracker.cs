@@ -3,7 +3,18 @@ using System.Text.Json;
 
 namespace RankSHelper;
 
-internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, int Missing);
+internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, int Missing)
+{
+    internal bool CanTrigger(long now) => Missing == 0 && now >= ExpectMinTime;
+
+    internal string Phase(long now)
+    {
+        if (Missing != 0) return "熊站标记为丢失，触发状态待确认";
+        if (!CanTrigger(now)) return "冷却中";
+        if (now >= ExpectMaxTime) return "当前可触发（已进入强制期）";
+        return $"当前可触发（刷新窗口进度 {(now - ExpectMinTime) / (ExpectMaxTime - ExpectMinTime):P0}）";
+    }
+}
 internal sealed record SpawnPoint(string Key, float X, float Y);
 internal sealed record HuntMap(SpawnPoint[]? SpawnPoints);
 
@@ -24,10 +35,9 @@ internal sealed class BearTracker(HttpClient http)
         using var reply = await http.PostAsync("public/huntStatus", body, token).ConfigureAwait(false);
         reply.EnsureSuccessStatusCode();
         var status = await reply.Content.ReadFromJsonAsync<HuntStatus>(Json, token).ConfigureAwait(false);
-        if (status == null || status.ExpectMinTime <= 0 || status.ExpectMaxTime < status.ExpectMinTime ||
-            status.ExpectMaxTime > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
-            throw new InvalidDataException("熊站暂无有效的刷新时间");
-        return status;
+        if (status is { ExpectMinTime: > 0 } && status.ExpectMaxTime >= status.ExpectMinTime &&
+            status.ExpectMaxTime <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return status;
+        throw new InvalidDataException("熊站暂无有效的刷新时间");
     }
 
     internal async Task<SpawnPoint[]> Points(string world, string name, uint instance, CancellationToken token)

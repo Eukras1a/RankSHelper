@@ -39,7 +39,7 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(map);
         counter.CountChanged += ShowCounter;
         Register("/shelper", _ => main.Toggle(), "打开或关闭「S怪小助手」");
-        Register("/smap", _ => query.CurrentPoints(), "向熊站查询当前区服、地图和分线的候选点位");
+        Register("/smap", _ => query.CurrentPoints(), "向熊站查询当前所在地图的候选点位");
         Register("/ss", discard.Command, "按本图规则拆分并舍弃物品。可附加 1 到 50 的轮数，湖区需先选定物品。");
         pi.UiBuilder.Draw += windows.Draw;
         pi.UiBuilder.OpenMainUi += main.Toggle;
@@ -119,7 +119,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             if (!counter.Available) ImGui.TextWrapped("当前游戏版本的击杀事件不可用。");
             var minutes = config.ExpireMinutes;
             if (ImGui.InputInt("无新击杀后清除（分钟）", ref minutes)) { config.ExpireMinutes = Math.Clamp(minutes, 1, 1440); config.Save(); }
-            if (ImGui.Button("打开当前分线计数窗")) overlay.IsOpen = true;
+            if (ImGui.Button(overlay.IsOpen ? "隐藏计数窗" : "显示计数窗")) overlay.Toggle();
             foreach (var (zone, session) in counter.Sessions.ToArray())
             {
                 ImGui.Separator();
@@ -135,19 +135,20 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
     }
 }
 
-internal sealed class CounterWindow(KillCounter counter, HuntCatalog catalog) : Window("本机击杀计数###RankSHelperCounter", ImGuiWindowFlags.AlwaysAutoResize)
+internal sealed class CounterWindow(KillCounter counter, HuntCatalog catalog) : Window("本机击杀计数###RankSHelperCounter",
+    ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoResize)
 {
     public override void Draw()
     {
         if (!Services.Client.IsLoggedIn) { ImGui.TextUnformatted("等待角色登录"); return; }
         var zone = Services.CurrentZone;
         if (counter.Sessions.TryGetValue(zone, out var current)) DrawSession(catalog, zone, current);
-        else ImGui.TextUnformatted("当前分线暂无击杀记录");
+        else ImGui.TextUnformatted("当前地图暂无击杀记录");
     }
 
     internal static void DrawSession(HuntCatalog catalog, Zone zone, KillCounter.Session run)
     {
-        ImGui.TextUnformatted($"{catalog.WorldName(zone.World)} · {catalog.ZoneName(zone.Territory)} · {HuntQuery.LineName(zone.Instance)}");
+        ImGui.TextUnformatted(Zone.WithInstance($"{catalog.WorldName(zone.World)} · {catalog.ZoneName(zone.Territory)}", zone.Instance));
         foreach (var npc in HuntRules.KillTargets(zone.Territory))
             ImGui.TextUnformatted($"{catalog.NpcName(npc)}  {run.Counts.GetValueOrDefault(npc)}");
     }

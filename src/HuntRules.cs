@@ -1,6 +1,9 @@
 namespace RankSHelper;
 
-internal readonly record struct Zone(uint World, uint Territory, uint Instance);
+internal readonly record struct Zone(uint World, uint Territory, uint Instance)
+{
+    internal static string WithInstance(string label, uint instance) => instance == 0 ? label : $"{label} · {instance} 线";
+}
 internal readonly record struct DiscardRule(uint Item, int StackSize);
 internal enum StackAction { Skip, Split, Discard }
 
