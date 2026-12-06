@@ -119,7 +119,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             if (!counter.Available) ImGui.TextWrapped("当前游戏版本的击杀事件不可用。");
             var minutes = config.ExpireMinutes;
             if (ImGui.InputInt("无新击杀后清除（分钟）", ref minutes)) { config.ExpireMinutes = Math.Clamp(minutes, 1, 1440); config.Save(); }
-            if (ImGui.Button(overlay.IsOpen ? "隐藏计数窗" : "显示计数窗")) overlay.Toggle();
+            if (overlay.DrawConditions() && ImGui.Button(overlay.IsOpen ? "隐藏计数窗" : "显示计数窗")) overlay.Toggle();
             foreach (var (zone, session) in counter.Sessions.ToArray())
             {
                 ImGui.Separator();
@@ -138,9 +138,10 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
 internal sealed class CounterWindow(KillCounter counter, HuntCatalog catalog) : Window("本机击杀计数###RankSHelperCounter",
     ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoResize)
 {
+    public override bool DrawConditions() => !HuntRules.KillTargets(Services.CurrentZone.Territory).IsEmpty;
+
     public override void Draw()
     {
-        if (!Services.Client.IsLoggedIn) { ImGui.TextUnformatted("等待角色登录"); return; }
         var zone = Services.CurrentZone;
         if (counter.Sessions.TryGetValue(zone, out var current)) DrawSession(catalog, zone, current);
         else ImGui.TextUnformatted("当前地图暂无击杀记录");
