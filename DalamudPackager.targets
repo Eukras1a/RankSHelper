@@ -1,0 +1,15 @@
+<Project>
+  <Target Name="PackageRankSHelper" AfterTargets="Build"
+          Condition="'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <MakePluginZip>false</MakePluginZip>
+      <MakePluginZip Condition="'$(Configuration)' == 'Release'">true</MakePluginZip>
+    </PropertyGroup>
+    <DalamudPackager ProjectDir="$(ProjectDir)"
+                     OutputPath="$(OutputPath)"
+                     AssemblyName="$(AssemblyName)"
+                     DalamudApiLevel="$(DalamudApiLevel)"
+                     VersionComponents="3"
+                     MakeZip="$(MakePluginZip)" />
+  </Target>
+</Project>

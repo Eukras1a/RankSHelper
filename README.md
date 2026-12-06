@@ -35,7 +35,7 @@
 
 ## 构建和发布下一版
 
-编辑 `RankSSpawnHelperLocal.csproj` 中的 `Version`，例如从 `1.0.0.0` 改成 `1.0.1.0`。在本目录打开 PowerShell，使用支持 .NET 10 的 SDK 和已更新的国服卫月开发库执行以下命令。
+编辑 `RankSSpawnHelperLocal.csproj` 中的 `Version`，例如从 `1.0.0` 改成 `1.0.1`。在本目录打开 PowerShell，使用支持 .NET 10 的 SDK 和已更新的国服卫月开发库执行以下命令。
 
 ```powershell
 $env:DALAMUD_HOME = Join-Path $env:APPDATA 'XIVLauncherCN\addon\Hooks\dev'
