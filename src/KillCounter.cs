@@ -3,7 +3,7 @@ using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Client.Network;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal sealed class KillCounter : IDisposable
 {

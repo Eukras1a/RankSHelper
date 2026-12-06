@@ -1,6 +1,6 @@
 using Dalamud.Configuration;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 [Serializable]
 public sealed class Configuration : IPluginConfiguration

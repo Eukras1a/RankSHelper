@@ -6,11 +6,11 @@ using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 public sealed class Plugin : IDalamudPlugin
 {
-    private readonly WindowSystem windows = new("RankSSpawnHelperLocal");
+    private readonly WindowSystem windows = new("RankSHelper");
     private readonly List<string> commands = [];
     private readonly Configuration config;
     private readonly HuntCatalog catalog;
@@ -38,11 +38,9 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(overlay);
         windows.AddWindow(map);
         counter.CountChanged += ShowCounter;
-        Register("/huntlocal", _ => main.Toggle(), "打开本地 S 怪触发助手");
-        Register("/shelper", _ => main.Toggle(), "打开本地 S 怪触发助手");
-        Register("/获取点位", _ => query.CurrentPoints(), "向熊站查询当前区服、地图和分线的候选点位");
-        Register("/自动拆分", a => discard.Command(DiscardMode.Split, a), "按触发条件拆分物品，可附加 1 到 50 的次数");
-        Register("/自动舍弃", a => discard.Command(DiscardMode.Discard, a), "舍弃已拆好的触发物品，可附加 1 到 50 的次数");
+        Register("/shelper", _ => main.Toggle(), "打开或关闭「S怪小助手」");
+        Register("/smap", _ => query.CurrentPoints(), "向熊站查询当前区服、地图和分线的候选点位");
+        Register("/ss", discard.Command, "按本图规则拆分并舍弃物品。可附加 1 到 50 的轮数，湖区需先选定物品。");
         pi.UiBuilder.Draw += windows.Draw;
         pi.UiBuilder.OpenMainUi += main.Toggle;
         pi.UiBuilder.OpenConfigUi += main.Toggle;
@@ -103,7 +101,7 @@ public sealed class Plugin : IDalamudPlugin
 }
 
 internal sealed class MainWindow(Configuration config, HuntCatalog catalog, KillCounter counter,
-    TriggerDiscard discard, HuntQuery query, CounterWindow overlay) : Window("S怪触发小助手（本地版）###RankSSpawnHelperLocal")
+    TriggerDiscard discard, HuntQuery query, CounterWindow overlay) : Window("S怪小助手###RankSHelper")
 {
     public override void OnOpen()
     {
@@ -131,13 +129,13 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             if (counter.Sessions.Count == 0) ImGui.TextUnformatted("暂无本机击杀记录。");
             ImGui.EndTabItem();
         }
-        if (ImGui.BeginTabItem("触发物品")) { discard.Draw(); ImGui.EndTabItem(); }
+        if (ImGui.BeginTabItem("物品舍弃")) { discard.Draw(); ImGui.EndTabItem(); }
         if (ImGui.BeginTabItem("熊站查询")) { query.Draw(); ImGui.EndTabItem(); }
         ImGui.EndTabBar();
     }
 }
 
-internal sealed class CounterWindow(KillCounter counter, HuntCatalog catalog) : Window("本机击杀计数###RankSSpawnHelperLocalCounter", ImGuiWindowFlags.AlwaysAutoResize)
+internal sealed class CounterWindow(KillCounter counter, HuntCatalog catalog) : Window("本机击杀计数###RankSHelperCounter", ImGuiWindowFlags.AlwaysAutoResize)
 {
     public override void Draw()
     {

@@ -2,7 +2,7 @@ using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal sealed class Services
 {
@@ -23,5 +23,5 @@ internal sealed class Services
 
     internal static Zone CurrentZone => Client.IsLoggedIn && Player.IsLoaded
         ? new(Player.CurrentWorld.RowId, Client.TerritoryType, Client.Instance) : default;
-    internal static void Print(string message) => Chat.Print($"[S怪本地版] {message}");
+    internal static void Print(string message) => Chat.Print($"[S怪小助手] {message}");
 }

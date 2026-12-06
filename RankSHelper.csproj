@@ -1,6 +1,7 @@
 <Project Sdk="Dalamud.CN.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>1.0.0</Version>
+    <Version>1.0.3</Version>
+    <ApplicationIcon>images/icon.ico</ApplicationIcon>
     <TargetFramework>net10.0-windows7.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -9,6 +10,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources/hunt.json" />
     <EmbeddedResource Include="Resources/worlds.json" />
+    <Content Include="images/icon.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="LICENSE" TargetPath="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

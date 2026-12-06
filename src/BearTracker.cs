@@ -1,7 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, int Missing);
 internal sealed record SpawnPoint(string Key, float X, float Y);

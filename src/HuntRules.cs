@@ -1,8 +1,7 @@
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal readonly record struct Zone(uint World, uint Territory, uint Instance);
 internal readonly record struct DiscardRule(uint Item, int StackSize);
-internal enum DiscardMode { Split, Discard, SplitAndDiscard }
 internal enum StackAction { Skip, Split, Discard }
 
 internal static class HuntRules
@@ -32,10 +31,10 @@ internal static class HuntRules
     internal static bool CountsKill(uint territory, uint victim, uint player, uint killer, uint owner) =>
         player != 0 && (killer == player || owner == player) && KillTargets(territory).Contains(victim);
 
-    internal static StackAction ForStack(DiscardMode mode, int quantity, int required)
+    internal static StackAction ForStack(int quantity, int required)
     {
-        if (quantity == required && mode != DiscardMode.Split) return StackAction.Discard;
-        if (quantity > required && mode != DiscardMode.Discard) return StackAction.Split;
+        if (quantity == required) return StackAction.Discard;
+        if (quantity > required) return StackAction.Split;
         return StackAction.Skip;
     }
 }

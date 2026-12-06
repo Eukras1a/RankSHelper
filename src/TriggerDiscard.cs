@@ -5,7 +5,7 @@ using Dalamud.Game.Inventory;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal sealed class TriggerDiscard : IDisposable
 {
@@ -19,7 +19,6 @@ internal sealed class TriggerDiscard : IDisposable
     private string search = "";
     private string status = "";
     private Zone zone;
-    private DiscardMode mode;
     private DiscardRule rule;
     private uint clickedItem;
     private bool? clickedHq;
@@ -43,7 +42,7 @@ internal sealed class TriggerDiscard : IDisposable
     internal void Draw()
     {
         var enabled = config.EnableDiscard;
-        if (ImGui.Checkbox("启用触发物品舍弃", ref enabled))
+        if (ImGui.Checkbox("启用物品舍弃", ref enabled))
         {
             config.EnableDiscard = enabled;
             if (!enabled && running) Stop("已停止");
@@ -58,14 +57,14 @@ internal sealed class TriggerDiscard : IDisposable
             ImGui.TextWrapped("支持基拉巴尼亚湖区、雷克兰德、厄尔庇斯和亚克特尔树海。");
 
         var repeats = config.Repeats;
-        if (ImGui.InputInt("重复次数", ref repeats)) { config.Repeats = Math.Clamp(repeats, 1, 50); config.Save(); }
+        if (ImGui.InputInt("重复轮数", ref repeats)) { config.Repeats = Math.Clamp(repeats, 1, 50); config.Save(); }
         if (current is { Item: 0 })
         {
             var amount = config.LochsItemsPerRound;
             if (ImGui.InputInt("湖区每轮件数", ref amount)) { config.LochsItemsPerRound = Math.Clamp(amount, 1, 50); config.Save(); }
         }
         ImGui.BeginDisabled(!enabled || current == null || running);
-        if (ImGui.Button("拆分并舍弃")) Start(DiscardMode.SplitAndDiscard, config.Repeats);
+        if (ImGui.Button("拆分并舍弃")) Start(config.Repeats);
         ImGui.EndDisabled();
         if (running)
         {
@@ -111,46 +110,46 @@ internal sealed class TriggerDiscard : IDisposable
         var hq = item.IsHq;
         args.AddMenuItem(new()
         {
-            Name = "拆分并舍弃触发物品",
-            OnClicked = _ => Start(DiscardMode.SplitAndDiscard, current.Item == 0 ? config.Repeats : 1, id, bag, hq),
+            Name = "拆分并舍弃物品",
+            OnClicked = _ => Start(current.Item == 0 ? config.Repeats : 1, id, bag, hq),
         });
     }
 
     private bool Allowed(DiscardRule current, uint item) => current.Item == 0
         ? config.DiscardItems.Contains(item) && eligible.ContainsKey(item) : current.Item == item;
 
-    internal void Command(DiscardMode action, string args)
+    internal void Command(string args)
     {
-        var count = config.Repeats;
-        if (args.Length > 0 && (!int.TryParse(args.Trim(), out count) || count is < 1 or > 50))
+        var rounds = config.Repeats;
+        if (!string.IsNullOrWhiteSpace(args) && (!int.TryParse(args, out rounds) || rounds is < 1 or > 50))
         {
-            Services.Print("次数须为 1 到 50 的整数。");
+            Services.Print("用法 /ss [轮数]，轮数须为 1 到 50 的整数。");
             return;
         }
-        Start(action, count);
+        Start(rounds);
     }
 
-    private void Start(DiscardMode action, int count, uint item = 0, InventoryType? bag = null, bool? hq = null)
+    private void Start(int rounds, uint item = 0, InventoryType? bag = null, bool? hq = null)
     {
         if (running) { Services.Print("物品操作正在进行中。"); return; }
-        if (!config.EnableDiscard) { Services.Print("请先启用触发物品舍弃。"); return; }
         var currentZone = Services.CurrentZone;
         if (currentZone.World == 0 || HuntRules.DiscardFor(currentZone.Territory) is not { } current)
-        { Services.Print("当前地图不支持舍弃触发物品。"); return; }
+        { Services.Print("当前地图不支持按狩猎规则舍弃物品。"); return; }
+        if (!config.EnableDiscard) { Services.Print("请先在 /shelper 的「物品舍弃」页启用物品舍弃。"); return; }
+        if (current.Item == 0 && !config.DiscardItems.Any(eligible.ContainsKey))
+        { Services.Print("请先在 /shelper 的「物品舍弃」页选择要在湖区舍弃的物品。"); return; }
         if (item != 0 && !Allowed(current, item)) return;
         zone = currentZone;
-        mode = action;
         rule = current;
         clickedItem = item;
         clickedHq = hq;
         bags = bag.HasValue ? [bag.Value] : Bags;
-        requested = Math.Clamp(count, 1, 50);
-        if (rule.Item == 0 && action == DiscardMode.SplitAndDiscard)
-            requested *= Math.Clamp(config.LochsItemsPerRound, 1, 50);
+        requested = Math.Clamp(rounds, 1, 50);
+        if (rule.Item == 0) requested *= Math.Clamp(config.LochsItemsPerRound, 1, 50);
         completed = 0;
         pending = null;
         running = true;
-        status = $"已处理 0 / {requested}";
+        status = $"已舍弃 0 / {requested} 组";
     }
 
     internal unsafe void Update()
@@ -172,8 +171,8 @@ internal sealed class TriggerDiscard : IDisposable
                 return;
             }
             pending = null;
-            if (previous.WasDiscard || mode == DiscardMode.Split) completed++;
-            status = $"已处理 {completed} / {requested}";
+            if (previous.WasDiscard) completed++;
+            status = $"已舍弃 {completed} / {requested} 组";
             if (completed == requested) { Stop("操作完成"); return; }
         }
 
@@ -188,7 +187,7 @@ internal sealed class TriggerDiscard : IDisposable
                 if (slot.ItemId == 0 || !Allowed(rule, slot.ItemId) || (clickedItem != 0 && clickedItem != slot.ItemId)) continue;
                 var hq = (slot.Flags & InventoryItem.ItemFlags.HighQuality) != 0;
                 if (clickedHq.HasValue && clickedHq.Value != hq) continue;
-                var action = HuntRules.ForStack(mode, slot.Quantity, rule.StackSize);
+                var action = HuntRules.ForStack(slot.Quantity, rule.StackSize);
                 if (action == StackAction.Discard) whole ??= new(type, i, slot.ItemId, slot.Quantity);
                 if (action == StackAction.Split) split ??= new(type, i, slot.ItemId, slot.Quantity);
             }
@@ -206,7 +205,7 @@ internal sealed class TriggerDiscard : IDisposable
     {
         running = false;
         pending = null;
-        status = $"{reason}，已处理 {completed} / {requested}。";
+        status = $"{reason}，已舍弃 {completed} / {requested} 组。";
         Services.Print(status);
     }
 

@@ -3,7 +3,7 @@ using System.Text.Json;
 using Dalamud.Game;
 using Lumina.Excel.Sheets;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal sealed record Hunt(uint NpcId, string Name, string BearKey, uint Territory);
 internal sealed record GameWorld(uint Id, uint DataCenter, string Name, bool Public);
@@ -28,7 +28,7 @@ internal sealed class HuntCatalog
             ClientLanguage.Japanese => "jp", ClientLanguage.English => "en",
             ClientLanguage.French => "fr", ClientLanguage.German => "de", _ => "cn",
         };
-        using var stream = typeof(HuntCatalog).Assembly.GetManifestResourceStream("RankSSpawnHelperLocal.Resources.hunt.json")!;
+        using var stream = typeof(HuntCatalog).Assembly.GetManifestResourceStream(typeof(HuntCatalog), "Resources.hunt.json")!;
         var translations = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(stream)!;
         var bearKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, names) in translations)
@@ -50,7 +50,7 @@ internal sealed class HuntCatalog
         }
         Hunts = byTerritory.Values.DistinctBy(x => x.NpcId).OrderBy(x => x.Territory).ToArray();
         // The CN World sheet marks playable worlds as private and can give different CN centers the same ID.
-        using var groups = typeof(HuntCatalog).Assembly.GetManifestResourceStream("RankSSpawnHelperLocal.Resources.worlds.json")!;
+        using var groups = typeof(HuntCatalog).Assembly.GetManifestResourceStream(typeof(HuntCatalog), "Resources.worlds.json")!;
         using var json = JsonDocument.Parse(groups);
         foreach (var center in json.RootElement.EnumerateObject())
             foreach (var world in center.Value.EnumerateArray())

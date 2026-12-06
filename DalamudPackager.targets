@@ -5,11 +5,14 @@
       <MakePluginZip>false</MakePluginZip>
       <MakePluginZip Condition="'$(Configuration)' == 'Release'">true</MakePluginZip>
     </PropertyGroup>
+    <Copy SourceFiles="$(OutputPath)images/icon.png" DestinationFolder="$(OutputPath)"
+          SkipUnchangedFiles="true" Condition="'$(MakePluginZip)' == 'true'" />
     <DalamudPackager ProjectDir="$(ProjectDir)"
                      OutputPath="$(OutputPath)"
                      AssemblyName="$(AssemblyName)"
                      DalamudApiLevel="$(DalamudApiLevel)"
                      VersionComponents="3"
+                     Include="$(AssemblyName).dll;$(AssemblyName).json;$(AssemblyName).deps.json;LICENSE.txt;icon.png"
                      MakeZip="$(MakePluginZip)" />
   </Target>
 </Project>

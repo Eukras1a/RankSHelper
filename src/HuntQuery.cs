@@ -3,7 +3,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface.Windowing;
 
-namespace RankSSpawnHelperLocal;
+namespace RankSHelper;
 
 internal sealed record QueryResult(string World, HuntStatus? Status, string? Error);
 internal sealed record QueryKey(Hunt Hunt, uint Instance);
@@ -218,7 +218,7 @@ internal sealed class HuntQuery : IDisposable
     }
 }
 
-internal sealed class HuntMapWindow(HuntCatalog catalog) : Window("候选点位###RankSSpawnHelperLocalMap")
+internal sealed class HuntMapWindow(HuntCatalog catalog) : Window("候选点位###RankSHelperMap")
 {
     private QueryKey? query;
     private string world = "";
