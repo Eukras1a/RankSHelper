@@ -1,9 +1,9 @@
 {
   "Author": "Eukrasia",
   "Name": "S怪小助手",
-  "IconUrl": "https://eukrasia.top/main/icon.png",
-  "Punchline": "本机击杀计数、物品舍弃和熊站狩猎查询",
-  "Description": "记录自己和召唤物击杀的指定怪物，查询熊站的刷新窗口与候选点位。/shelper 打开主窗口，/smap 查询当前地图点位，/ss 按地图规则拆分并舍弃物品。湖区请先配置要舍弃的物品。",
+  "IconUrl": "https://eukrasia.top/main/RankSHelper/icon.png",
+  "Punchline": "S怪触发小助手",
+  "Description": "帮你更好地触发S怪",
   "ApplicableVersion": "any",
-  "Tags": ["狩猎", "S怪", "RankSHelper"]
+  "Tags": [ "狩猎", "S怪", "RankSHelper" ]
 }

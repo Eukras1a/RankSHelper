@@ -1,0 +1,19 @@
+{
+  "134": { "targets": [7760], "gathersRequired": 1 },
+  "138": { "targets": [7593], "gathersRequired": 1 },
+  "140": { "targets": [7714], "gathersRequired": 1 },
+  "154": { "targets": [7695], "gathersRequired": 1 },
+  "400": { "targets": [12536, 12634], "gathersRequired": 1 },
+  "814": { "targets": [27759], "gathersRequired": 50 },
+  "147": { "targets": [113], "killsPerTarget": 100 },
+  "402": { "targets": [3556, 3580, 3540], "killsPerTarget": 50 },
+  "612": { "targets": [5685, 5671], "killsPerTarget": 100 },
+  "613": { "targets": [5750, 5751], "killsPerTarget": 100 },
+  "817": { "targets": [8789, 8598, 8599], "killsPerTarget": 100 },
+  "957": { "targets": [10697, 10698, 10701], "killsPerTarget": 100 },
+  "959": { "targets": [10461, 10462, 10463], "killsPerTarget": 100 },
+  "621": { "targets": [0], "discardSize": 1 },
+  "813": { "targets": [27850], "discardSize": 1 },
+  "961": { "targets": [36256], "discardSize": 5 },
+  "1189": { "targets": [7767], "discardSize": 50 }
+}

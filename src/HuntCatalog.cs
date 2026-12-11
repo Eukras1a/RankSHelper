@@ -17,9 +17,12 @@ internal sealed record GameMap(uint Id, string Texture, float SizeFactor)
 internal sealed class HuntCatalog
 {
     private readonly Dictionary<uint, Hunt> byTerritory = [];
+    private readonly Dictionary<uint, GameWorld> worldsById;
+    private readonly Dictionary<uint, string> zoneNames = [], npcNames = [], itemNames = [];
+    private readonly Dictionary<uint, GameMap?> maps = [];
     private readonly Dictionary<string, string> cnCenters = [];
     internal Hunt[] Hunts { get; }
-    internal GameWorld[] Worlds { get; }
+    private GameWorld[] Worlds { get; }
 
     internal HuntCatalog()
     {
@@ -58,25 +61,31 @@ internal sealed class HuntCatalog
         Worlds = Services.Data.GetExcelSheet<World>().Where(w => w.DataCenter.RowId != 0)
             .Select(w => new GameWorld(w.RowId, w.DataCenter.RowId, w.Name.ExtractText(), w.IsPublic))
             .Where(w => !string.IsNullOrWhiteSpace(w.Name)).ToArray();
+        worldsById = Worlds.ToDictionary(w => w.Id);
     }
 
     internal Hunt? ForTerritory(uint territory) => byTerritory.GetValueOrDefault(territory);
-    internal string WorldName(uint id) => Worlds.FirstOrDefault(w => w.Id == id)?.Name ?? id.ToString();
+    internal string WorldName(uint id) => worldsById.GetValueOrDefault(id)?.Name ?? id.ToString();
     internal GameWorld[] RelatedWorlds(uint id)
     {
-        if (Worlds.FirstOrDefault(w => w.Id == id) is not { } here) return [];
+        if (!worldsById.TryGetValue(id, out var here)) return [];
         if (cnCenters.TryGetValue(here.Name, out var center))
             return Worlds.Where(w => cnCenters.GetValueOrDefault(w.Name) == center).DistinctBy(w => w.Name).ToArray();
         return here.Public ? Worlds.Where(w => w.Public && w.DataCenter == here.DataCenter).ToArray() : [here];
     }
-    internal string ZoneName(uint id) => Services.Data.GetExcelSheet<TerritoryType>()
-        .GetRowOrDefault(id)?.PlaceName.ValueNullable?.Name.ExtractText() ?? id.ToString();
-    internal string NpcName(uint id) => Services.Data.GetExcelSheet<BNpcName>()
-        .GetRowOrDefault(id)?.Singular.ExtractText() ?? id.ToString();
-    internal static string ItemName(uint id) => Services.Data.GetExcelSheet<Item>()
-        .GetRowOrDefault(id)?.Name.ExtractText() ?? id.ToString();
+    internal string ZoneName(uint id) => Cached(zoneNames, id, static key => Services.Data.GetExcelSheet<TerritoryType>()
+        .GetRowOrDefault(key)?.PlaceName.ValueNullable?.Name.ExtractText() ?? key.ToString());
+    internal string NpcName(uint id) => Cached(npcNames, id, static key => Services.Data.GetExcelSheet<BNpcName>()
+        .GetRowOrDefault(key)?.Singular.ExtractText() ?? key.ToString());
+    internal string ItemName(uint id) => Cached(itemNames, id, static key => Services.Data.GetExcelSheet<Item>()
+        .GetRowOrDefault(key)?.Name.ExtractText() ?? key.ToString());
 
-    internal GameMap? Map(uint territory)
+    private static T Cached<T>(Dictionary<uint, T> cache, uint id, Func<uint, T> load) =>
+        cache.TryGetValue(id, out var value) ? value : cache[id] = load(id);
+
+    internal GameMap? Map(uint territory) => Cached(maps, territory, ReadMap);
+
+    private static GameMap? ReadMap(uint territory)
     {
         if (Services.Data.GetExcelSheet<TerritoryType>().GetRowOrDefault(territory)?.Map.ValueNullable is not { } map)
             return null;

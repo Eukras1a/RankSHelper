@@ -9,15 +9,58 @@ internal sealed class KillCounter : IDisposable
 {
     internal sealed class Session
     {
-        internal readonly Dictionary<uint, int> Counts = [];
-        internal DateTime LastKill { get; set; }
+        internal Dictionary<uint, long> Counts { get; } = [];
+        internal string Source { get; } = Guid.NewGuid().ToString("N");
+        internal long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        internal long LastUpdate { get; set; }
+        internal long? Epoch { get; set; }
+        internal List<long> Discards { get; } = [];
+        internal TriggerWindow? Window { get; private set; }
+        internal Dictionary<uint, long> PreviousCounts { get; private init; } = [];
+        internal long CycleStarted { get; private init; }
+        internal int Failures { get; private init; }
+        private Dictionary<uint, long>? cycleCounts;
+        private long? cycleTotal;
+        internal long CycleTotal => cycleTotal ??= CycleCounts().Values.Sum();
+
+        internal void AddCount(uint target, long amount)
+        {
+            Counts[target] = Counts.GetValueOrDefault(target) + amount;
+            cycleCounts = null;
+            cycleTotal = null;
+        }
+
+        internal Dictionary<uint, long> CycleCounts()
+        {
+            if (PreviousCounts.Count == 0) return Counts;
+            if (cycleCounts != null) return cycleCounts;
+            cycleCounts = new(PreviousCounts);
+            foreach (var (target, count) in Counts) cycleCounts[target] = cycleCounts.GetValueOrDefault(target) + count;
+            return cycleCounts;
+        }
+
+        internal Session NextAttempt() => new()
+        {
+            PreviousCounts = new(CycleCounts()), CycleStarted = CycleStarted == 0 ? Started : CycleStarted,
+            Failures = Failures + 1,
+        };
+
+        internal void Classify(uint target, TriggerWindow? window)
+        {
+            if (window != null) Window = window;
+            var confirmed = Window == null ? 0 : Discards.LongCount(at => at >= Window.Open);
+            if (confirmed == 0) Counts.Remove(target);
+            else Counts[target] = confirmed;
+            cycleCounts = null;
+            cycleTotal = null;
+        }
     }
 
     private readonly Configuration config;
     private readonly Hook<PacketDispatcher.Delegates.HandleActorControlPacket>? hook;
     internal Dictionary<Zone, Session> Sessions { get; } = [];
     internal bool Available => hook != null;
-    internal event Action? CountChanged;
+    internal event Action<Zone, Session>? CountChanged;
     private bool disposed;
 
     internal KillCounter(Configuration config)
@@ -59,10 +102,7 @@ internal sealed class KillCounter : IDisposable
             var zone = Services.CurrentZone;
             var npcId = victim.NameId;
             if (zone.World == 0 || !HuntRules.CountsKill(zone.Territory, npcId, player.EntityId, killer.EntityId, killer.OwnerId)) return;
-            if (!Sessions.TryGetValue(zone, out var run)) Sessions[zone] = run = new();
-            run.Counts[npcId] = run.Counts.GetValueOrDefault(npcId) + 1;
-            run.LastKill = DateTime.UtcNow;
-            CountChanged?.Invoke();
+            Record(zone, npcId);
         }
         catch (Exception ex)
         {
@@ -70,11 +110,27 @@ internal sealed class KillCounter : IDisposable
         }
     }
 
-    internal void Expire(DateTime utcNow)
+    internal void Record(Zone zone, uint target)
     {
-        var cutoff = utcNow.AddMinutes(-Math.Clamp(config.ExpireMinutes, 1, 1440));
-        foreach (var entry in Sessions.Where(x => x.Value.LastKill < cutoff).ToArray())
-            Sessions.Remove(entry.Key);
+        if (disposed || !config.CountKills) return;
+        if (!Sessions.TryGetValue(zone, out var run)) Sessions[zone] = run = new();
+        run.AddCount(target, 1);
+        run.LastUpdate = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        CountChanged?.Invoke(zone, run);
+    }
+
+    internal void RecordDiscard(Zone zone, long at, TriggerWindow? window)
+    {
+        if (disposed || !config.CountKills || HuntRules.DiscardFor(zone.Territory) is not { } rule) return;
+        if (!Sessions.TryGetValue(zone, out var run)) Sessions[zone] = run = new();
+        run.Discards.Add(at);
+        run.LastUpdate = Math.Max(run.LastUpdate, at);
+        if (window != null && run.Window == window)
+        {
+            if (at >= window.Open) run.AddCount(rule.Item, 1);
+        }
+        else run.Classify(rule.Item, window);
+        CountChanged?.Invoke(zone, run);
     }
 
     public void Dispose()

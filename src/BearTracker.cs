@@ -3,8 +3,15 @@ using System.Text.Json;
 
 namespace RankSHelper;
 
+public sealed record TriggerWindow(long Open, long Force)
+{
+    internal int Probability(long at) => Force == Open ? (at >= Open ? 100 : 0)
+        : (int)Math.Round(Math.Clamp((double)(at - Open) / (Force - Open), 0, 1) * 100, MidpointRounding.AwayFromZero);
+}
+
 internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, int Missing)
 {
+    internal TriggerWindow? Window { get; } = Missing == 0 ? new((long)ExpectMinTime, (long)ExpectMaxTime) : null;
     internal bool CanTrigger(long now) => Missing == 0 && now >= ExpectMinTime;
 
     internal string Phase(long now)
@@ -22,6 +29,7 @@ internal sealed class BearTracker(HttpClient http)
 {
     internal static readonly Uri BaseAddress = new("https://tracker-api.beartoolkit.com/");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private readonly SemaphoreSlim slots = new(4);
 
     private static Dictionary<string, string> Parameters(string world, string name, uint instance) => new()
     {
@@ -32,9 +40,7 @@ internal sealed class BearTracker(HttpClient http)
     internal async Task<HuntStatus> Status(string world, string name, uint instance, CancellationToken token)
     {
         using var body = new FormUrlEncodedContent(Parameters(world, name, instance));
-        using var reply = await http.PostAsync("public/huntStatus", body, token).ConfigureAwait(false);
-        reply.EnsureSuccessStatusCode();
-        var status = await reply.Content.ReadFromJsonAsync<HuntStatus>(Json, token).ConfigureAwait(false);
+        var status = await Post<HuntStatus>("public/huntStatus", body, token).ConfigureAwait(false);
         if (status is { ExpectMinTime: > 0 } && status.ExpectMaxTime >= status.ExpectMinTime &&
             status.ExpectMaxTime <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) return status;
         throw new InvalidDataException("熊站暂无有效的刷新时间");
@@ -42,10 +48,20 @@ internal sealed class BearTracker(HttpClient http)
 
     internal async Task<SpawnPoint[]> Points(string world, string name, uint instance, CancellationToken token)
     {
-        using var reply = await http.PostAsJsonAsync("public/huntmap", Parameters(world, name, instance), Json, token)
-            .ConfigureAwait(false);
-        reply.EnsureSuccessStatusCode();
-        var map = await reply.Content.ReadFromJsonAsync<HuntMap>(Json, token).ConfigureAwait(false);
+        using var body = JsonContent.Create(Parameters(world, name, instance), options: Json);
+        var map = await Post<HuntMap>("public/huntmap", body, token).ConfigureAwait(false);
         return map?.SpawnPoints ?? throw new InvalidDataException("熊站未返回点位列表");
+    }
+
+    private async Task<T?> Post<T>(string path, HttpContent body, CancellationToken token)
+    {
+        await slots.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            using var reply = await http.PostAsync(path, body, token).ConfigureAwait(false);
+            reply.EnsureSuccessStatusCode();
+            return await reply.Content.ReadFromJsonAsync<T>(Json, token).ConfigureAwait(false);
+        }
+        finally { slots.Release(); }
     }
 }
