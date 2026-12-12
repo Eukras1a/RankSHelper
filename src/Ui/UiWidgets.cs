@@ -4,7 +4,7 @@ using Dalamud.Interface;
 
 namespace RankSHelper.Ui;
 
-internal enum ButtonVariant { Primary, Secondary, Danger, Ghost }
+internal enum ButtonVariant { Primary, Secondary, Danger, Ghost, DangerOutline }
 
 internal static class UiWidgets
 {
@@ -21,7 +21,9 @@ internal static class UiWidgets
         CounterConnectionState? connectionState = null,
         Action? rightActions = null,
         bool draggable = true,
-        bool showPluginIcon = true)
+        bool showPluginIcon = true,
+        Action? onToggleMinimized = null,
+        bool minimized = false)
     {
         var draw = ImGui.GetWindowDrawList();
         var pos = ImGui.GetWindowPos();
@@ -84,6 +86,16 @@ internal static class UiWidgets
         ImGui.SetCursorScreenPos(closePos);
         if (IconButton($"##{id}_close", FontAwesomeIcon.Times, "关闭窗口", size: btnSize))
             onClose();
+
+        if (onToggleMinimized != null)
+        {
+            var togglePos = new Vector2(rightEdge - btnSize, closePos.Y);
+            ImGui.SetCursorScreenPos(togglePos);
+            if (IconButton($"##{id}_minimize", minimized ? FontAwesomeIcon.WindowRestore : FontAwesomeIcon.Minus,
+                    minimized ? "还原窗口" : "最小化", size: btnSize))
+                onToggleMinimized();
+            rightEdge = togglePos.X - UiTheme.Px(8f);
+        }
 
         if (rightActions != null)
         {
@@ -341,6 +353,10 @@ internal static class UiWidgets
                 active ? UiTheme.DangerActive : hovered ? UiTheme.DangerHover : UiTheme.DangerSoft,
                 UiTheme.Danger with { W = hovered ? 0.85f : 0.55f },
                 active ? UiTheme.TextPrimary : UiTheme.Danger),
+            ButtonVariant.DangerOutline => (
+                Vector4.Zero,
+                hovered || active ? UiTheme.GoldBright : UiTheme.Danger,
+                active ? UiTheme.TextWhite : hovered ? UiTheme.GoldBright : UiTheme.Danger),
             ButtonVariant.Ghost => (
                 active ? UiTheme.BgCardHover : hovered ? UiTheme.BgCard : Vector4.Zero,
                 hovered ? UiTheme.BorderSubtle : Vector4.Zero,
@@ -353,14 +369,16 @@ internal static class UiWidgets
 
         if (disabled)
         {
-            bg = UiTheme.BgInput;
-            border = UiTheme.BorderSubtle;
+            bg = variant == ButtonVariant.DangerOutline ? Vector4.Zero : UiTheme.BgInput;
+            border = variant == ButtonVariant.DangerOutline ? UiTheme.TextMuted : UiTheme.BorderSubtle;
             fg = UiTheme.TextSecondary;
         }
 
         var rounding = UiTheme.Px(7f);
         if (bg.W > 0.01f) draw.AddRectFilled(pos, pos + btnSize, UiTheme.U32(bg), rounding);
-        if (border.W > 0.01f) draw.AddRect(pos, pos + btnSize, UiTheme.U32(border), rounding);
+        if (border.W > 0.01f)
+            draw.AddRect(pos, pos + btnSize, UiTheme.U32(border), rounding, ImDrawFlags.None,
+                variant == ButtonVariant.DangerOutline ? UiTheme.Px(2f) : 1f);
 
         var totalContentW = iconW + iconGap + labelSize.X;
         var startX = pos.X + (btnSize.X - totalContentW) * 0.5f;
@@ -483,19 +501,19 @@ internal static class UiWidgets
         {
             color = UiTheme.TextSecondary;
             var rem = TimeSpan.FromMilliseconds(Math.Max(0, window.Open - nowMs));
-            phaseText = $"冷却中 · 约 {FormatDuration(rem)} 后开窗";
+            phaseText = $"不可触发 · 距进入窗口期约 {FormatDuration(rem)}";
             progress = 0f;
         }
         else if (isForced)
         {
             color = UiTheme.Danger;
-            phaseText = "已进入强制期 · 100%";
+            phaseText = "可触发 · 强制期 · 100%";
             progress = 1f;
         }
         else
         {
             color = UiTheme.Aether;
-            phaseText = $"刷新窗口开放中 · {prob}%";
+            phaseText = $"可触发 · 窗口期内 · {prob}%";
             progress = window.Force > window.Open
                 ? Math.Clamp((float)(nowMs - window.Open) / (window.Force - window.Open), 0f, 1f)
                 : 1f;

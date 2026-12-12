@@ -9,10 +9,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool CountKills { get; set; } = true;
     public bool CounterNoTitle { get; set; } = true;
     public bool CounterNoBackground { get; set; } = true;
-    public bool CounterAutoResize { get; set; } = true;
     public bool CounterLocked { get; set; }
     public bool CounterCompact { get; set; }
-    public float CounterBgOpacity { get; set; } = 0.86f;
     public List<DiscardObservation> PendingDiscards { get; set; } = [];
     public List<DiscardSighting> PendingSightings { get; set; } = [];
     public bool QueryOnZoneChange { get; set; } = true;

@@ -3,9 +3,11 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Command;
 using Dalamud.Interface;
+using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Services;
 using RankSHelper.Ui;
 
@@ -21,8 +23,10 @@ public sealed class Plugin : IDalamudPlugin
     private readonly HuntCatalog catalog;
     private readonly KillCounter counter;
     private readonly CounterSync sync;
+    private readonly ICallGateProvider<uint, uint, uint, (string, long, int, Dictionary<uint, long>)> killProgress;
     private readonly TriggerLog triggerLog;
     private readonly MapPopulation population;
+    private readonly MapChatCommands mapCommands;
     private readonly HuntQuery query;
     private readonly MainWindow main;
     private readonly CounterWindow overlay;
@@ -40,6 +44,8 @@ public sealed class Plugin : IDalamudPlugin
         query = new(config, catalog, map);
         counter = new(config);
         sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog));
+        killProgress = pi.GetIpcProvider<uint, uint, uint, (string, long, int, Dictionary<uint, long>)>("RankSHelper.GetKillProgress.V1");
+        killProgress.RegisterFunc((world, territory, instance) => sync.KillProgress(new(world, territory, instance)));
         triggerLog = new(config, counter, sync);
         population = new(catalog);
         overlay = new(config, sync, catalog);
@@ -51,13 +57,12 @@ public sealed class Plugin : IDalamudPlugin
         counter.CountChanged += OnCount;
         sync.CounterUpdated += ShowCounter;
         sync.RoundFinished += OnFinished;
-        Register("/shelper", _ => main.Toggle(), "打开或关闭「S怪小助手」");
+        Register("/shelper", _ => main.ToggleMain(), "打开、还原或关闭「S怪小助手」");
         Register("/寄了", _ => sync.ReportFailure(), "在击杀或采集次数达标后报告当前分线触发失败");
-        Register("/smap", _ => query.CurrentPoints(), "向熊站查询当前所在地图的候选点位");
-        Register("/mapuser", _ => { main.OpenPopulation(); population.Start(); }, "查询当前地图人数");
+        mapCommands = new(query.CurrentPoints, () => { main.OpenPopulation(); population.Start(); });
         pi.UiBuilder.Draw += windows.Draw;
-        pi.UiBuilder.OpenMainUi += main.Toggle;
-        pi.UiBuilder.OpenConfigUi += main.Toggle;
+        pi.UiBuilder.OpenMainUi += main.ToggleMain;
+        pi.UiBuilder.OpenConfigUi += main.ToggleMain;
         Services.Framework.Update += Update;
         Services.Client.Logout += Logout;
     }
@@ -76,12 +81,12 @@ public sealed class Plugin : IDalamudPlugin
 
     private void ShowCounter(Zone zone)
     {
-        if (zone == Services.CurrentZone) overlay.IsOpen = true;
+        if (zone == Services.CurrentZone) overlay.IsOpen = overlay.DrawConditions();
     }
 
     private void OnFinished(Zone zone)
     {
-        if (zone == Services.CurrentZone && !NeedsCounter(zone)) overlay.IsOpen = false;
+        if (zone == Services.CurrentZone && (!NeedsCounter(zone) || !overlay.DrawConditions())) overlay.IsOpen = false;
     }
 
     private bool NeedsCounter(Zone zone) => sync.HasRun(zone) || HuntRules.DiscardFor(zone.Territory) != null;
@@ -93,16 +98,21 @@ public sealed class Plugin : IDalamudPlugin
         population.Update(zone);
         query.Update();
         var now = DateTime.UtcNow;
-        if (now < nextCheck || !Services.Client.IsLoggedIn) return;
+        var moved = sightingZone != zone;
+        if (!Services.Client.IsLoggedIn || (!moved && now < nextCheck)) return;
         nextCheck = now.AddSeconds(1);
-        if (sightingZone != zone)
+        if (moved)
         {
             visibleSpawn = 0;
             sightingZone = zone;
-            overlay.IsOpen = NeedsCounter(zone);
         }
-        if (HuntRules.Targets(zone.Territory).IsEmpty || catalog.ForTerritory(zone.Territory) is not { } hunt) return;
-        sync.RefreshTiming(zone);
+        if (zone.World == 0 || HuntRules.Targets(zone.Territory).IsEmpty)
+        {
+            overlay.UpdateAvailability(zone, default, false);
+            return;
+        }
+        overlay.UpdateAvailability(zone, sync.RefreshTiming(zone), NeedsCounter(zone));
+        if (catalog.ForTerritory(zone.Territory) is not { } hunt) return;
         foreach (var obj in Services.Objects)
         {
             if (obj is not IBattleNpc npc || npc.NameId != hunt.NpcId || npc.IsDead) continue;
@@ -119,18 +129,20 @@ public sealed class Plugin : IDalamudPlugin
         sync.Logout();
         sightingZone = default;
         visibleSpawn = 0;
-        overlay.IsOpen = false;
+        overlay.UpdateAvailability(default, default, false);
         population.Update(default);
         query.Logout();
     }
 
     public void Dispose()
     {
+        killProgress.UnregisterFunc();
         Services.Framework.Update -= Update;
         Services.Client.Logout -= Logout;
         Services.Plugin.UiBuilder.Draw -= windows.Draw;
-        Services.Plugin.UiBuilder.OpenMainUi -= main.Toggle;
-        Services.Plugin.UiBuilder.OpenConfigUi -= main.Toggle;
+        Services.Plugin.UiBuilder.OpenMainUi -= main.ToggleMain;
+        Services.Plugin.UiBuilder.OpenConfigUi -= main.ToggleMain;
+        mapCommands.Dispose();
         foreach (var name in commands) Services.Commands.RemoveHandler(name);
         counter.CountChanged -= OnCount;
         sync.CounterUpdated -= ShowCounter;
@@ -154,9 +166,22 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
     private readonly HashSet<long> expandedCycles = [];
     private readonly HashSet<long> seenCycles = [];
     private IDisposable? themeScope;
+    private bool minimized;
+    private Vector2? expandedSize;
+
+    internal void ToggleMain()
+    {
+        if (IsOpen && minimized)
+        {
+            minimized = false;
+            BringToFront();
+        }
+        else Toggle();
+    }
 
     internal void OpenPopulation()
     {
+        minimized = false;
         IsOpen = true;
         activeTab = NavTab.Population;
         BringToFront();
@@ -164,6 +189,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
 
     public override void OnOpen()
     {
+        minimized = false;
         Size = new Vector2(780, 540);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
@@ -171,11 +197,19 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
     public override void PreDraw()
     {
         Flags = ImGuiWindowFlags.NoTitleBar;
-        SizeConstraints = new WindowSizeConstraints
+        var minimum = new Vector2(680f, 440f);
+        var maximum = new Vector2(float.MaxValue);
+        if (minimized)
         {
-            MinimumSize = new Vector2(680f, 440f),
-            MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
-        };
+            Flags |= ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoSavedSettings;
+            minimum = maximum = new Vector2(256f, 50f);
+        }
+        else if (expandedSize is { } size)
+        {
+            minimum = maximum = size;
+            expandedSize = null;
+        }
+        SizeConstraints = new WindowSizeConstraints { MinimumSize = minimum, MaximumSize = maximum };
         themeScope = UiTheme.PushTheme(windowPadding: 0f);
     }
 
@@ -187,20 +221,29 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
 
     public override void Draw()
     {
+        var compact = minimized;
         var version = typeof(Plugin).Assembly.GetName().Version?.ToString(3) ?? "1.2.2";
         UiWidgets.DrawWindowHeader(
             "main_win",
             "S怪小助手",
-            $"v{version}",
+            compact ? null : $"v{version}",
             () => IsOpen = false,
-            sync.ConnectionState,
-            rightActions: overlay.DrawConditions() ? DrawHudHeaderToggle : null);
+            compact ? null : sync.ConnectionState,
+            rightActions: !compact && overlay.DrawConditions() ? DrawHudHeaderToggle : null,
+            onToggleMinimized: ToggleMinimized, minimized: compact);
+        if (compact) return;
 
         var avail = ImGui.GetContentRegionAvail();
         var sidebarW = UiTheme.Px(176f);
         DrawSidebar(sidebarW, avail.Y);
         ImGui.SameLine(0f, 0f);
         DrawContent(avail.Y);
+    }
+
+    private void ToggleMinimized()
+    {
+        if (!minimized) expandedSize = ImGui.GetWindowSize() / ImGuiHelpers.GlobalScale;
+        minimized = !minimized;
     }
 
     private void DrawHudHeaderToggle()
@@ -318,7 +361,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
         UiWidgets.SectionHeader("实时触发计数", "自动追踪击杀、采集与手动舍弃进度，支持跨线实时同步", FontAwesomeIcon.Bullseye);
 
         var zone = Services.CurrentZone;
-        if (overlay.DrawConditions())
+        if (!HuntRules.Targets(zone.Territory).IsEmpty)
         {
             var huntName = catalog.ForTerritory(zone.Territory)?.Name;
             var header = string.IsNullOrEmpty(huntName) ? overlay.Location(zone) : $"{overlay.Location(zone)} · {huntName}";
@@ -328,9 +371,9 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
 
             var own = sync.DisplayedLocal(zone);
             if (sync.Ready && sync.Active.TryGetValue(zone, out var shared))
-                overlay.DrawTargetProgressList(zone, shared.Counts, own?.Counts);
+                overlay.DrawTargetProgressList(zone, shared.Counts, shared);
             else if (own != null && (own.Counts.Count > 0 || own.Failures > 0))
-                overlay.DrawTargetProgressList(zone, own.Counts, ownCounts: null);
+                overlay.DrawTargetProgressList(zone, own.Counts);
             else
                 ImGui.TextColored(UiTheme.TextMuted, "当前分线暂无进行中的触发计数。");
 
@@ -390,7 +433,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             }
             ImGui.Spacing();
 
-            overlay.DrawTargetProgressList(sZone, session.Counts, ownCounts: null);
+            overlay.DrawTargetProgressList(sZone, session.Counts);
             UiWidgets.EndCard();
             ImGui.Dummy(new Vector2(0f, UiTheme.Px(4f)));
         }
@@ -456,7 +499,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             ImGui.TextColored(UiTheme.TextPrimary, overlay.Location(zone));
             ImGui.TextColored(UiTheme.TextMuted, $"开始于 {UiWidgets.FormatTime(run.CycleStarted == 0 ? run.Started : run.CycleStarted)}");
             ImGui.Spacing();
-            overlay.DrawTargetProgressList(zone, run.CycleCounts(), ownCounts: null);
+            overlay.DrawTargetProgressList(zone, run.CycleCounts());
             UiWidgets.EndCard();
             ImGui.Dummy(new Vector2(0f, UiTheme.Px(4f)));
         }

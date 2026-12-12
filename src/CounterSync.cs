@@ -6,6 +6,7 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
 {
     private sealed record PendingFinish(long Epoch, KillCounter.Session? Submitted, long At);
     private readonly Dictionary<Zone, RoundBoundary> boundaries = [];
+    private readonly Dictionary<Zone, long> localAttemptEnds = [];
     private readonly Dictionary<Zone, (uint Id, long At)> recentSpawns = [];
     private readonly Dictionary<Zone, KillCounter.Session> queuedCounts = [];
     private readonly Dictionary<Zone, PendingFinish> pending = [];
@@ -15,6 +16,7 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
     private readonly HashSet<string> stagedDiscards = [];
     private readonly HashSet<string> sentSightings = [];
     private string character = "";
+    internal string ConnectedCharacter => character;
     private ulong contentId;
     private bool outboxChanged = true, hasDiscards, hasSightings;
     private bool supportsPendingWindow;
@@ -138,7 +140,7 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
     private long LastSpawned(Zone zone) => boundaries.GetValueOrDefault(zone) is { } b
         ? Math.Max(b.Spawned, b.Outcome == "spawned" ? b.Ended : 0) : 0;
 
-    private TriggerWindow? KnownWindow(Zone zone, TriggerWindow? bear)
+    internal TriggerWindow? KnownWindow(Zone zone, TriggerWindow? bear)
     {
         var shared = Active.GetValueOrDefault(zone)?.Window;
         var latest = shared != null && (bear == null || shared.Open > bear.Open) ? shared : bear;
@@ -190,15 +192,18 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
             local.RecordDiscard(ev.Zone, ev.At, known);
     }
 
-    internal void RefreshTiming(Zone zone)
+    internal HuntTiming RefreshTiming(Zone zone)
     {
         var timing = query.Timing(zone);
-        if (HuntRules.DiscardFor(zone.Territory) is not { } rule || KnownWindow(zone, timing.Window) is not { } window) return;
-        if (FirstPendingSighting(zone) is { } sighting && window.Open > sighting.At) return;
+        if (HuntRules.DiscardFor(zone.Territory) is not { } rule || KnownWindow(zone, timing.Window) is not { } window) return timing;
+        if (FirstPendingSighting(zone) is { } sighting && window.Open > sighting.At) return timing;
         if (local.Sessions.TryGetValue(zone, out var own) && own.Window != window) own.Classify(rule.Item, window);
-        if (!Ready || announcedWindow == (zone, window)) return;
-        socket!.Send(new { type = "Window", zone, window });
-        announcedWindow = (zone, window);
+        if (Ready && announcedWindow != (zone, window))
+        {
+            socket!.Send(new { type = "Window", zone, window });
+            announcedWindow = (zone, window);
+        }
+        return timing;
     }
 
     private void FlushSightings()
@@ -411,7 +416,8 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
     internal void ClearLocal(Zone zone)
     {
         FlushCount(zone);
-        local.Sessions.Remove(zone);
+        if (local.Sessions.Remove(zone) && !Ready && HuntRules.IsKillTerritory(zone.Territory))
+            localAttemptEnds[zone] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     }
 
     private void SendCounts(Zone zone, KillCounter.Session run, long epoch) =>
@@ -422,6 +428,27 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
 
     internal bool HasRun(Zone zone) => local.Sessions.ContainsKey(zone) || pending.ContainsKey(zone) || (Ready && Active.ContainsKey(zone));
     internal bool IsFinishing(Zone zone) => pending.ContainsKey(zone);
+
+    // Read on the framework thread. The IPC returns a copy of this attempt's counts, keyed by BNpcName.
+    internal (string Error, long LastEnd, int Required, Dictionary<uint, long> Counts) KillProgress(Zone zone)
+    {
+        if (!Services.Framework.IsInFrameworkUpdateThread) return ("请在框架线程读取击杀进度", 0, 0, []);
+        if (zone.World == 0 || zone != Services.CurrentZone || world != zone.World) return ("正在等待当前服务器和分线", 0, 0, []);
+        if (!config.CountKills) return ("请在主插件勾选「记录触发计数」", 0, 0, []);
+        if (!local.Available) return ("主插件的击杀事件在当前游戏版本不可用", 0, 0, []);
+        if (IsFinishing(zone) || Ready && offlineFailures.ContainsKey(zone)) return ("主插件正在结算本轮计数", 0, 0, []);
+        var required = HuntRules.KillsPerTarget(zone.Territory);
+        if (required == 0) return ("当前地图没有击杀规则", 0, 0, []);
+        var boundary = Math.Max(localAttemptEnds.GetValueOrDefault(zone), boundaries.GetValueOrDefault(zone)?.Ended ?? 0);
+        var shared = Ready ? Active.GetValueOrDefault(zone)?.Counts : null;
+        var own = local.Sessions.GetValueOrDefault(zone);
+        var confirmedLocal = own != null && BelongsToRound(zone, own) ? own.Counts : null;
+        var result = new Dictionary<uint, long>();
+        // Shared totals already include our kills. Our confirmed events are also a lower bound before the next reply.
+        foreach (var id in HuntRules.KillTargets(zone.Territory))
+            result[id] = Math.Max(shared?.GetValueOrDefault(id) ?? 0, confirmedLocal?.GetValueOrDefault(id) ?? 0);
+        return ("", boundary, required, result);
+    }
 
     private void ResumeOfflineFailures(Zone zone)
     {
@@ -466,6 +493,7 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
         }
         else if (submitted != null)
         {
+            localAttemptEnds[zone] = now;
             PrintLocal(zone, "failed", submitted, now);
             if (!offlineFailures.TryGetValue(zone, out var queue)) offlineFailures[zone] = queue = new();
             queue.Enqueue(new(Epoch(zone), submitted, now));
@@ -496,6 +524,7 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
         if (config.PendingSightings.Exists(s => s.Player == character && s.Zone == zone && s.SpawnId == spawnId &&
             SameSpawn(s.At, now, window))) return window != null;
         config.PendingSightings.Add(new(Guid.NewGuid().ToString("N"), character, zone, now, spawnId, window));
+        localAttemptEnds[zone] = now;
         OutboxChanged();
         if (Ready) return true;
         if (local.Sessions.Remove(zone, out var run) && HuntRules.CanReportFailure(zone.Territory)) PrintLocal(zone, "spawned", run, now);
@@ -571,6 +600,7 @@ internal sealed class CounterSync(Configuration config, KillCounter local, Uri e
     internal void Logout()
     {
         ResetView();
+        localAttemptEnds.Clear();
         pending.Clear();
         offlineFailures.Clear();
         locallyCounted.Clear();

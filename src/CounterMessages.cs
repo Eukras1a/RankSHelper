@@ -23,7 +23,7 @@ internal sealed class CounterMessages(HuntCatalog catalog)
         var start = row.Window is { } window && window.Open <= ended ? window.Open : row.CycleStarted != 0 && row.CycleStarted <= ended ? row.CycleStarted : row.Started;
         Print($"{Place(row.Zone)} {hunt} · {CounterSync.OutcomeName(row.Outcome)}，触发概率{Chance(row.Probability)}，本周期{kind} {total} 次，你参与 {own} 次。");
         if (row.Failures > 0) Print(success ? $"本周期已寄 {row.Failures} 次。" : $"本轮{kind} {row.Counts.Values.Sum()} 次，本周期已寄 {row.Failures} 次。");
-        if (row.Window == null && kind == "舍弃") Print($"结算时间 {Time(ended)}，开窗时间未知。");
+        if (row.Window == null && kind == "舍弃") Print($"结算时间 {Time(ended)}，最早可触发时间未知。");
         else Print($"{(row.Window == null ? "首次记录" : "开始")} {Time(start)}，结算 {Time(ended)}，历时 {TimeSpan.FromMilliseconds(Math.Max(0, ended - start)).TotalMinutes:0.#} 分钟。");
         foreach (var (id, n) in totals.OrderBy(p => p.Key))
         {

@@ -69,7 +69,7 @@ internal sealed class HuntQuery : IDisposable
         {
             ImGui.Spacing();
             var autoPoints = config.ShowPointsOnZoneChange;
-            if (UiWidgets.ToggleSwitch("##qry_autopoints", "可触发时自动弹出候选点位地图", ref autoPoints, "到达最早开窗时间且记录有效时弹出点位窗口"))
+            if (UiWidgets.ToggleSwitch("##qry_autopoints", "可触发时自动弹出候选点位地图", ref autoPoints, "到达最早可触发时间且记录有效时弹出点位窗口"))
             {
                 config.ShowPointsOnZoneChange = autoPoints;
                 config.Save();

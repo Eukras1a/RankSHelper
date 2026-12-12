@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using RankSHelper.Ui;
@@ -11,28 +12,35 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
 {
     private readonly Dictionary<Zone, string> locations = [];
     private IDisposable? themeScope;
+    private Zone timingZone;
+    private HuntTiming timing;
+    private bool wasInWindow;
 
-    public override bool DrawConditions() => !HuntRules.Targets(Services.CurrentZone.Territory).IsEmpty;
+    public override bool DrawConditions() => InWindow(Services.CurrentZone, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) &&
+        !Services.Condition[ConditionFlag.BetweenAreas] && !Services.Condition[ConditionFlag.BetweenAreas51];
+
+    private bool InWindow(Zone zone, long now) => zone.World != 0 && zone == timingZone && timing.Ready &&
+        sync.KnownWindow(zone, timing.Window) is { } window && now >= window.Open;
+
+    internal void UpdateAvailability(Zone zone, HuntTiming latest, bool needsCounter)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var moved = zone != timingZone;
+        // A fresh visit waits for its own timing. A failed refresh cannot shorten a known cooldown.
+        if (moved || (latest.Ready && (latest.Window != null || timing.Window == null || now >= timing.Window.Open)))
+            timing = latest;
+        timingZone = zone;
+        var inWindow = InWindow(zone, now);
+        if (!inWindow || moved || !wasInWindow) IsOpen = inWindow && needsCounter;
+        wasInWindow = inWindow;
+    }
 
     public override void PreDraw()
     {
-        Flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoBackground;
+        Flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoResize |
+            ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
         if (config.CounterLocked) Flags |= ImGuiWindowFlags.NoMove;
-        if (config.CounterAutoResize) Flags |= ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoResize;
-
-        SizeConstraints = config.CounterAutoResize
-            ? new WindowSizeConstraints
-            {
-                MinimumSize = new Vector2(268f, 0f),
-                MaximumSize = new Vector2(460f, float.MaxValue),
-            }
-            : new WindowSizeConstraints
-            {
-                MinimumSize = new Vector2(250f, 120f),
-                MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
-            };
-
-        themeScope = UiTheme.PushTheme(windowPadding: UiTheme.Px(14f));
+        themeScope = UiTheme.PushTheme(windowPadding: UiTheme.Px(config.CounterCompact ? 4f : 8f), windowBgAlpha: 0f);
     }
 
     public override void PostDraw()
@@ -43,190 +51,137 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
 
     public override void Draw()
     {
-        var draw = ImGui.GetWindowDrawList();
-        var winPos = ImGui.GetWindowPos();
-        var winSize = ImGui.GetWindowSize();
-        var rounding = UiTheme.Px(10f);
-
-        if (config.CounterBgOpacity > 0.01f)
-        {
-            var alpha = Math.Clamp(config.CounterBgOpacity, 0f, 0.98f);
-            draw.AddRectFilled(winPos, winPos + winSize, UiTheme.U32(UiTheme.BgWindow, alpha), rounding);
-            draw.AddRect(winPos, winPos + winSize, UiTheme.U32(UiTheme.BorderSubtle, Math.Min(1f, alpha + 0.14f)), rounding);
-            draw.AddRectFilledMultiColor(
-                winPos + new Vector2(UiTheme.Px(12f), 0f),
-                winPos + new Vector2(winSize.X - UiTheme.Px(12f), UiTheme.Px(2f)),
-                UiTheme.U32(UiTheme.Gold, 0.15f * alpha),
-                UiTheme.U32(UiTheme.Aether, 0.85f * alpha),
-                UiTheme.U32(UiTheme.Aether, 0.85f * alpha),
-                UiTheme.U32(UiTheme.Gold, 0.15f * alpha));
-        }
-
         var zone = Services.CurrentZone;
-        if (!config.CounterCompact)
-        {
-            DrawHudHeader(zone);
-            ImGui.Spacing();
-        }
-
+        DrawHudHeader(zone);
         if (HuntRules.DiscardFor(zone.Territory) is { } rule)
         {
             var ruleText = rule.Item == 0
                 ? "手动舍弃任意物品 · 每次记 1 次"
                 : $"手动舍弃 {catalog.ItemName(rule.Item)} · ≥{rule.StackSize} 个/组";
-            UiWidgets.Badge(ruleText, UiTheme.GoldBright, UiTheme.GoldSoft, FontAwesomeIcon.InfoCircle);
-            ImGui.Spacing();
+            ImGui.TextColored(UiTheme.GoldBright, ruleText);
         }
 
         var own = sync.DisplayedLocal(zone);
         if (sync.Ready && sync.Active.TryGetValue(zone, out var shared))
         {
             DrawHudMeta(shared.Started, shared.Failures, shared.CycleTotal, waitingSync: false);
-            DrawTargetProgressList(zone, shared.Counts, own?.Counts);
+            DrawTargetProgressList(zone, shared.Counts, shared, showBars: false);
         }
         else if (own != null && (own.Counts.Count > 0 || own.Failures > 0))
         {
             DrawHudMeta(own.Started, own.Failures, own.CycleTotal, waitingSync: sync.Ready);
-            DrawTargetProgressList(zone, own.Counts, ownCounts: null);
+            DrawTargetProgressList(zone, own.Counts, showBars: false);
         }
         else
         {
-            ImGui.TextColored(UiTheme.TextMuted, "当前地图暂无计数");
-        }
-
-        if (HuntRules.CanReportFailure(zone.Territory))
-        {
-            ImGui.Spacing();
-            var reason = sync.FailureUnavailable(zone);
-            var ready = reason == null;
-            if (UiWidgets.ActionButton(
-                    "##hud_report_failure",
-                    ready ? "寄了点我" : "寄了点我（未达标）",
-                    FontAwesomeIcon.SkullCrossbones,
-                    ready ? ButtonVariant.Danger : ButtonVariant.Secondary,
-                    new Vector2(ImGui.GetContentRegionAvail().X, UiTheme.Px(30f)),
-                    disabled: !ready))
-            {
-                sync.ReportFailure();
-            }
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(reason ?? "报告本线本轮失败，本周期继续累计");
+            ImGui.TextColored(UiTheme.TextSecondary, "当前地图暂无计数");
         }
 
         if (sync.IsFinishing(zone))
-        {
-            ImGui.Spacing();
-            UiWidgets.Badge("等待服务确认结算…", UiTheme.Warning, UiTheme.WarningSoft, FontAwesomeIcon.Clock);
-        }
+            ImGui.TextColored(UiTheme.Warning, "等待服务确认结算…");
     }
 
     private void DrawHudHeader(Zone zone)
     {
+        DrawHudActions(zone);
+
+        var location = Location(zone);
+        var pos = ImGui.GetCursorScreenPos();
+        var size = ImGui.CalcTextSize(location);
+        var dotWidth = config.CounterCompact ? 0f : UiTheme.Px(14f);
         var draw = ImGui.GetWindowDrawList();
-        var availW = ImGui.GetContentRegionAvail().X;
-        var rowPos = ImGui.GetCursorScreenPos();
-        var btnSize = UiTheme.Px(22f);
-        var (dotCol, _, connLabel) = UiWidgets.ConnectionStyle(sync.ConnectionState);
-
-        var dotCenter = new Vector2(rowPos.X + UiTheme.Px(6f), rowPos.Y + btnSize * 0.5f);
-        draw.AddCircleFilled(dotCenter, UiTheme.Px(5.5f), UiTheme.U32(dotCol, 0.25f));
-        draw.AddCircleFilled(dotCenter, UiTheme.Px(3.4f), UiTheme.U32(dotCol));
-
-        var loc = Location(zone);
-        var locSize = ImGui.CalcTextSize(loc);
-        var textPos = new Vector2(rowPos.X + UiTheme.Px(16f), rowPos.Y + (btnSize - locSize.Y) * 0.5f);
-        draw.AddText(textPos, UiTheme.U32(UiTheme.TextPrimary), loc);
-
-        // Hovering dot + location shows connection state tooltip
-        ImGui.SetCursorScreenPos(rowPos);
-        ImGui.InvisibleButton("##hud_header_drag", new Vector2(Math.Max(40f, availW - btnSize - UiTheme.Px(6f)), btnSize));
+        ImGui.InvisibleButton("##hud_header_drag", new Vector2(size.X + dotWidth, size.Y));
+        var (dotColor, _, connection) = UiWidgets.ConnectionStyle(sync.ConnectionState);
+        if (!config.CounterCompact)
+            draw.AddCircleFilled(pos + new Vector2(dotWidth * 0.4f, size.Y * 0.5f), UiTheme.Px(3f), UiTheme.U32(dotColor));
+        var textPos = pos + new Vector2(dotWidth, 0f);
+        draw.AddText(textPos + new Vector2(UiTheme.Px(1f)), UiTheme.U32(UiTheme.BgWindow), location);
+        draw.AddText(textPos, UiTheme.U32(UiTheme.TextWhite), location);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"{connLabel}\n{(config.CounterLocked ? "悬浮窗已锁定" : "拖动此处可移动悬浮窗")}");
+            ImGui.SetTooltip($"{connection}\n{(config.CounterLocked ? "悬浮窗已锁定" : "拖动服务器或地图名称可移动悬浮窗")}");
         if (!config.CounterLocked && ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
             ImGui.SetWindowPos(ImGui.GetWindowPos() + ImGui.GetIO().MouseDelta);
+    }
 
-        ImGui.SetCursorScreenPos(new Vector2(rowPos.X + availW - btnSize, rowPos.Y));
-        if (UiWidgets.IconButton(
-                "##hud_lock_toggle",
-                config.CounterLocked ? FontAwesomeIcon.Lock : FontAwesomeIcon.LockOpen,
-                config.CounterLocked ? "解锁悬浮窗位置" : "锁定悬浮窗位置",
-                active: config.CounterLocked,
-                activeColor: UiTheme.Gold,
-                size: btnSize))
+    private void DrawHudActions(Zone zone)
+    {
+        var height = Math.Max(UiTheme.Px(28f), ImGui.GetTextLineHeight() + UiTheme.Px(8f));
+        if (HuntRules.CanReportFailure(zone.Territory))
+        {
+            var reason = sync.FailureUnavailable(zone);
+            const string label = "寄了点我";
+            var buttonSize = new Vector2(ImGui.CalcTextSize(label).X + UiTheme.Px(40f), height);
+            if (UiWidgets.ActionButton("##hud_report_failure", label, FontAwesomeIcon.SkullCrossbones,
+                    ButtonVariant.DangerOutline, buttonSize, disabled: reason != null))
+                sync.ReportFailure();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(reason ?? "报告本线本轮失败，本周期继续累计");
+            ImGui.SameLine();
+        }
+
+        var lockLabel = config.CounterLocked ? "[解锁]" : "[锁定]";
+        var size = ImGui.CalcTextSize(lockLabel);
+        var pos = ImGui.GetCursorScreenPos();
+        var clicked = ImGui.InvisibleButton("##hud_lock_toggle", new Vector2(size.X, height));
+        var textY = MathF.Floor((height - size.Y) * 0.5f);
+        ImGui.GetWindowDrawList().AddText(pos + new Vector2(0f, textY), UiTheme.U32(UiTheme.GoldBright), lockLabel);
+        if (clicked)
         {
             config.CounterLocked = !config.CounterLocked;
             config.Save();
         }
-
-        draw.AddLine(
-            new Vector2(rowPos.X, rowPos.Y + btnSize + UiTheme.Px(6f)),
-            new Vector2(rowPos.X + availW, rowPos.Y + btnSize + UiTheme.Px(6f)),
-            UiTheme.U32(UiTheme.BorderSubtle),
-            1f);
-        ImGui.SetCursorScreenPos(new Vector2(rowPos.X, rowPos.Y + btnSize + UiTheme.Px(8f)));
-        ImGui.Dummy(Vector2.Zero);
     }
 
     private static void DrawHudMeta(long started, int failures, long cycleTotal, bool waitingSync)
     {
-        var meta = waitingSync
-            ? $"开始 {UiWidgets.FormatTime(started)} · 等待同步"
-            : $"开始 {UiWidgets.FormatTime(started)}";
-        ImGui.TextColored(UiTheme.TextMuted, meta);
+        var meta = $"开始于 {UiWidgets.FormatTime(started)}";
+        if (waitingSync) meta += " · 等待同步";
+        ImGui.TextColored(UiTheme.TextSecondary, meta);
         if (failures > 0)
         {
             ImGui.SameLine();
-            UiWidgets.Badge($"已寄 {failures} · 累计 {cycleTotal}", UiTheme.Danger, UiTheme.DangerSoft);
+            ImGui.TextColored(UiTheme.Danger, $"已寄 {failures} · 累计 {cycleTotal}");
         }
-        ImGui.Spacing();
     }
 
-    internal void DrawTargetProgressList(Zone zone, Dictionary<uint, long> counts, Dictionary<uint, long>? ownCounts)
+    internal void DrawTargetProgressList(Zone zone, Dictionary<uint, long> counts, CounterRound? shared = null, bool showBars = true)
     {
         var targets = HuntRules.Targets(zone.Territory);
         var killsReq = HuntRules.KillsPerTarget(zone.Territory);
-        var gathersReq = HuntRules.GathersRequired(zone.Territory);
-        var availW = UiWidgets.AvailWidth;
+        var required = killsReq > 0 ? killsReq : HuntRules.GathersRequired(zone.Territory);
         var draw = ImGui.GetWindowDrawList();
-
-        for (var i = 0; i < targets.Length; i++)
+        var availWidth = showBars ? UiWidgets.AvailWidth : 0f;
+        var hudMonster = !showBars && HuntRules.IsKillTerritory(zone.Territory);
+        var nameColor = UiTheme.U32(hudMonster ? UiTheme.TextWhite : UiTheme.TextSecondary);
+        foreach (var target in targets)
         {
-            var target = targets[i];
-            var count = counts.GetValueOrDefault(target);
-            var ownCount = ownCounts?.GetValueOrDefault(target);
             var name = TargetName(zone, target);
-            var req = killsReq > 0 ? killsReq : gathersReq;
-
-            var rowPos = ImGui.GetCursorScreenPos();
+            var count = counts.GetValueOrDefault(target);
+            var ownCount = shared?.PersonalCount(sync.ConnectedCharacter, target);
+            var countText = required > 0 ? $"{count} / {required}" : $"{count}";
+            var personal = ownCount?.ToString() ?? "—";
+            var ownText = shared == null ? "" : showBars ? $"  (本人 {personal})" : $"  ({personal})";
             var nameSize = ImGui.CalcTextSize(name);
-            var countText = req > 0 ? $"{count} / {req}" : $"{count}";
-            var ownText = ownCount.HasValue ? $"  (本机 {ownCount.Value})" : "";
-            var rightText = countText + ownText;
-            var rightSize = ImGui.CalcTextSize(rightText);
             var countSize = ImGui.CalcTextSize(countText);
+            var numbersWidth = countSize.X + ImGui.CalcTextSize(ownText).X;
+            var rowWidth = Math.Max(availWidth, nameSize.X + UiTheme.Px(12f) + numbersWidth);
+            var pos = ImGui.GetCursorScreenPos();
+            var numbersPos = new Vector2(pos.X + rowWidth - numbersWidth, pos.Y);
+            var met = required > 0 && count >= required;
 
-            var met = req > 0 && count >= req;
-            var countColor = met ? UiTheme.Success : UiTheme.TextPrimary;
+            if (hudMonster)
+                draw.AddText(pos + new Vector2(UiTheme.Px(1f)), UiTheme.U32(UiTheme.BgWindow), name);
+            draw.AddText(pos, nameColor, name);
+            draw.AddText(numbersPos, UiTheme.U32(met ? UiTheme.Success : UiTheme.TextPrimary), countText);
+            if (shared != null)
+                draw.AddText(numbersPos + new Vector2(countSize.X, 0f), UiTheme.U32(UiTheme.Aether), ownText);
+            ImGui.Dummy(new Vector2(rowWidth, Math.Max(nameSize.Y, countSize.Y)));
+            if (shared != null && ImGui.IsItemHovered())
+                ImGui.SetTooltip(ownCount.HasValue ? "括号内为本轮当前角色对该目标的贡献" : "当前计数服务尚未提供该目标的个人明细");
 
-            draw.AddText(rowPos, UiTheme.U32(UiTheme.TextSecondary), name);
-            var rightX = rowPos.X + Math.Max(nameSize.X + UiTheme.Px(12f), availW - rightSize.X);
-            draw.AddText(new Vector2(rightX, rowPos.Y), UiTheme.U32(countColor), countText);
-            if (ownText.Length > 0)
-                draw.AddText(new Vector2(rightX + countSize.X, rowPos.Y), UiTheme.U32(UiTheme.Aether), ownText);
-
-            ImGui.SetCursorScreenPos(new Vector2(rowPos.X, rowPos.Y + Math.Max(nameSize.Y, rightSize.Y) + UiTheme.Px(4f)));
-            ImGui.Dummy(Vector2.Zero);
-
-            if (req > 0)
-            {
-                var frac = Math.Clamp((float)count / req, 0f, 1f);
-                var startCol = met ? UiTheme.Success : UiTheme.Aether;
-                var endCol = met ? UiTheme.AetherBright : UiTheme.GoldBright;
-                UiWidgets.ProgressBar(frac, availW, UiTheme.Px(5f), startCol, endCol);
-            }
-
-            if (i < targets.Length - 1)
-                ImGui.Dummy(new Vector2(0f, UiTheme.Px(3f)));
+            if (showBars && required > 0)
+                UiWidgets.ProgressBar(Math.Clamp((float)count / required, 0f, 1f), availWidth, UiTheme.Px(5f),
+                    met ? UiTheme.Success : UiTheme.Aether, met ? UiTheme.AetherBright : UiTheme.GoldBright);
         }
     }
 
@@ -240,28 +195,10 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         }
         ImGui.Spacing();
 
-        var autoResize = config.CounterAutoResize;
-        if (UiWidgets.ToggleSwitch("##cfg_autoresize", "自动调整大小", ref autoResize, "根据当前地图目标数量自适应尺寸"))
-        {
-            config.CounterAutoResize = autoResize;
-            config.Save();
-        }
-        ImGui.Spacing();
-
         var compact = config.CounterCompact;
-        if (UiWidgets.ToggleSwitch("##cfg_compact", "精简模式", ref compact, "隐藏悬浮窗顶部的地图与连接状态栏"))
+        if (UiWidgets.ToggleSwitch("##cfg_compact", "精简模式", ref compact, "缩小悬浮窗内边距并隐藏连接状态点"))
         {
             config.CounterCompact = compact;
-            config.Save();
-        }
-        ImGui.Spacing();
-
-        var opacity = config.CounterBgOpacity * 100f;
-        ImGui.TextColored(UiTheme.TextSecondary, $"底框玻璃透明度：{opacity:0}%");
-        ImGui.SetNextItemWidth(UiWidgets.AvailWidth);
-        if (ImGui.SliderFloat("##cfg_opacity", ref opacity, 0f, 95f, "%.0f%%"))
-        {
-            config.CounterBgOpacity = Math.Clamp(opacity / 100f, 0f, 0.95f);
             config.Save();
         }
     }
@@ -325,7 +262,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
             }
 
             ImGui.Spacing();
-            DrawTargetProgressList(row.Zone, counts, ownCounts: null);
+            DrawTargetProgressList(row.Zone, counts);
 
             if (row.Contributors is { Count: > 0 })
             {

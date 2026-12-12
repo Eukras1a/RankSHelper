@@ -40,6 +40,7 @@ internal static class UiTheme
     internal static readonly Vector4 DangerActive = Hex(0xB91C1C);
 
     internal static readonly Vector4 TextPrimary = Hex(0xEEF2F8, 1.00f);
+    internal static readonly Vector4 TextWhite = Vector4.One;
     internal static readonly Vector4 TextSecondary = Hex(0x9BA5B8, 1.00f);
     internal static readonly Vector4 TextMuted = Hex(0x667085, 1.00f);
 
