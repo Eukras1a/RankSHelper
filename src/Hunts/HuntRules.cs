@@ -2,10 +2,6 @@ using System.Text.Json;
 
 namespace RankSHelper;
 
-public readonly record struct Zone(uint World, uint Territory, uint Instance)
-{
-    internal static string WithInstance(string label, uint instance) => instance == 0 ? label : $"{label} · {instance} 线";
-}
 internal readonly record struct DiscardRule(uint Item, int StackSize);
 
 internal static class HuntRules
@@ -34,5 +30,4 @@ internal static class HuntRules
 
     internal static bool CountsKill(uint territory, uint victim, uint player, uint killer, uint owner) =>
         player != 0 && (killer == player || owner == player) && KillTargets(territory).Contains(victim);
-
 }

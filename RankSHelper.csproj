@@ -8,6 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="tests/**/*.cs" />
     <EmbeddedResource Include="Resources/hunt.json" />
     <EmbeddedResource Include="Resources/worlds.json" />
     <EmbeddedResource Include="Resources/counter-targets.json" LogicalName="RankSHelper.Resources.counter-targets.json" />

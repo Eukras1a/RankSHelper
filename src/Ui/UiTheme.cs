@@ -65,7 +65,8 @@ internal static class UiTheme
         iconLookedUp = true;
         var dir = Services.Plugin.AssemblyLocation.DirectoryName;
         if (string.IsNullOrEmpty(dir)) return null;
-        var path = Path.Combine(dir, "images", "icon.png");
+        var path = Path.Combine(dir, "icon.png");
+        if (!File.Exists(path)) path = Path.Combine(dir, "images", "icon.png");
         if (File.Exists(path)) pluginIcon = Services.Textures.GetFromFile(path);
         return pluginIcon;
     }

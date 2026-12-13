@@ -5,57 +5,6 @@ using System.Threading.Channels;
 
 namespace RankSHelper;
 
-public sealed record CounterRound(long Id, Zone Zone, long Started, long Updated, long? Ended,
-    string? Outcome, string? Reporter, Dictionary<uint, long> Counts, Dictionary<string, long>? Contributors = null,
-    TriggerWindow? Window = null, int? Probability = null, Dictionary<uint, long>? CycleCounts = null,
-    long CycleStarted = 0, int Failures = 0)
-{
-    private KeyValuePair<string, long>[]? rankedContributors;
-    public Dictionary<uint, long>? OwnCounts { get; init; }
-    internal long AttemptTotal { get; } = Counts.Values.Sum();
-    internal long CycleTotal { get; } = (CycleCounts ?? Counts).Values.Sum();
-    internal KeyValuePair<string, long>[] RankedContributors => rankedContributors ??=
-        Contributors?.OrderByDescending(entry => entry.Value).ThenBy(entry => entry.Key, StringComparer.Ordinal).ToArray() ?? [];
-
-    internal long? PersonalCount(string player, uint target)
-    {
-        if (OwnCounts != null) return OwnCounts.GetValueOrDefault(target);
-        // Older services return target totals for the attempt and character totals for the cycle.
-        var targetCount = Counts.GetValueOrDefault(target);
-        if (targetCount == 0) return 0;
-        if (Contributors == null || player.Length == 0) return null;
-        var playerTotal = Contributors.GetValueOrDefault(player);
-        if (playerTotal == 0) return 0;
-        if (Contributors.Count == 1) return targetCount;
-        if (targetCount == CycleTotal && (CycleCounts != null || Failures == 0) && playerTotal <= targetCount)
-            return playerTotal;
-        return null;
-    }
-}
-
-public sealed record DiscardObservation(string Id, string Player, Zone Zone, long At, TriggerWindow? Window = null);
-public sealed record DiscardSighting(string Id, string Player, Zone Zone, long At, uint SpawnId, TriggerWindow? Window = null);
-internal sealed record CounterNotice(long Id, Zone Zone, string Outcome, int? Probability);
-
-internal sealed record RoundBoundary(Zone Zone, long Id, long Ended, string? Outcome = null, uint? SpawnId = null, long Spawned = 0);
-internal sealed class CounterReply
-{
-    public required string Type { get; init; }
-    public Zone? Zone { get; init; }
-    public CounterRound? Round { get; init; }
-    public CounterRound[] Active { get; init; } = [];
-    public RoundBoundary[] Boundaries { get; init; } = [];
-    public RoundBoundary? Boundary { get; init; }
-    public CounterRound? Next { get; init; }
-    public string? Message { get; init; }
-    public string? EventId { get; init; }
-    public CounterNotice? Notice { get; init; }
-    public bool SupportsPendingWindow { get; init; }
-    public bool PendingWindow { get; init; }
-    public TriggerWindow? Window { get; init; }
-    public int Protocol { get; init; }
-}
-
 // The socket worker only exchanges immutable JSON with the framework thread.
 internal sealed class CounterSocket : IDisposable
 {

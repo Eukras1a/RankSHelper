@@ -1,0 +1,159 @@
+namespace RankSHelper;
+
+internal sealed partial class CounterSync
+{
+    private void Receive(CounterReply reply)
+    {
+        if (ConnectionState == CounterConnectionState.Outdated && reply.Type != "Snapshot") return;
+        switch (reply.Type)
+        {
+            case "Snapshot":
+                ApplySnapshot(reply);
+                break;
+            case "Counter" when reply.Round is { } row && row.Zone.World == world:
+                if (reply.Boundary != null) ApplyBoundary(reply.Boundary);
+                Active[row.Zone] = row;
+                sortedActive = null;
+                if (row.Window != null && HuntRules.DiscardFor(row.Zone.Territory) is { } discard && local.Sessions.TryGetValue(row.Zone, out var own) && own.Window != row.Window)
+                    own.Classify(discard.Item, row.Window);
+                CounterUpdated?.Invoke(row.Zone);
+                break;
+            case "Reset" when reply.Boundary is { } boundary:
+                ApplyBoundary(boundary);
+                if (reply.Next is { } next && next.Zone.World == world)
+                {
+                    Active[next.Zone] = next;
+                    sortedActive = null;
+                }
+                if (local.Sessions.TryGetValue(boundary.Zone, out var ongoing)) Publish(boundary.Zone, ongoing);
+                RoundFinished?.Invoke(boundary.Zone);
+                break;
+            case "Notice" when reply.Notice is { } notice:
+                messages.Brief(notice);
+                break;
+            case "Detail" when reply.Round is { } detail:
+                messages.Detail(detail);
+                break;
+            case "DiscardAck" when reply.EventId is { } id:
+                if (!sentDiscards.Remove(id)) break;
+                var confirmed = config.PendingDiscards.Find(ev => ev.Id == id && ev.Player == character);
+                if (confirmed == null) break;
+                if (reply.PendingWindow || (!supportsPendingWindow && confirmed.Window == null))
+                {
+                    stagedDiscards.Add(id);
+                    break;
+                }
+                if (reply.Window != null) CountDiscard(confirmed, reply.Window);
+                stagedDiscards.Remove(id);
+                locallyCounted.Remove(id);
+                config.PendingDiscards.Remove(confirmed);
+                OutboxChanged();
+                break;
+            case "SightingAck" when reply.EventId is { } sighting:
+                sentSightings.Remove(sighting);
+                if (config.PendingSightings.Find(e => e.Id == sighting && e.Player == character) is { } seen)
+                {
+                    RememberSpawn(seen.Zone, seen.SpawnId, seen.At);
+                    config.PendingSightings.Remove(seen);
+                    OutboxChanged();
+                }
+                break;
+            case "Error":
+                if (reply.Zone is { } rejected)
+                {
+                    if (rejected.World == world && pending.ContainsKey(rejected))
+                    {
+                        CancelFinish(rejected);
+                        if (local.Sessions.TryGetValue(rejected, out var resumed)) Publish(rejected, resumed);
+                    }
+                }
+                else
+                {
+                    foreach (var zone in pending.Keys.Where(zone => zone.World == world).ToArray()) CancelFinish(zone);
+                }
+                Services.Print(reply.Message == "本次目击不属于当前触发周期。"
+                    ? "本次触发记录不属于当前周期。"
+                    : reply.Message ?? "计数服务拒绝了请求。");
+                break;
+        }
+    }
+
+    private void ApplyBoundary(RoundBoundary boundary)
+    {
+        var zone = boundary.Zone;
+        if (boundaries.TryGetValue(zone, out var seen) && seen.Id >= boundary.Id) return;
+        boundaries[zone] = boundary;
+        if (boundary.SpawnId is > 0 && boundary.Spawned > 0) RememberSpawn(zone, boundary.SpawnId.Value, boundary.Spawned);
+        queuedCounts.Remove(zone);
+        Active.Remove(zone);
+        sortedActive = null;
+        if (offlineFailures.TryGetValue(zone, out var queue))
+        {
+            while (queue.TryPeek(out var prior) && prior.At <= boundary.Ended) queue.Dequeue();
+            if (queue.Count == 0) offlineFailures.Remove(zone);
+        }
+        if (pending.TryGetValue(zone, out var finish) && finish.Epoch != boundary.Id)
+        {
+            sentFinishes.Remove(zone);
+            pending.Remove(zone);
+        }
+        if (local.Sessions.TryGetValue(zone, out var run))
+        {
+            if (run.Started < boundary.Ended || (run.Started == boundary.Ended && run.Epoch != null) ||
+                (run.Window != null && run.Window.Open <= boundary.Ended && HuntRules.DiscardFor(zone.Territory) != null))
+                local.Sessions.Remove(zone);
+            else run.Epoch = boundary.Id;
+        }
+        if (boundary.Outcome == "failed") return;
+        var removed = config.PendingDiscards.RemoveAll(ev =>
+        {
+            if (ev.Zone != zone || (ev.At > boundary.Ended && (ev.Window == null || ev.Window.Open > boundary.Ended))) return false;
+            locallyCounted.Remove(ev.Id);
+            sentDiscards.Remove(ev.Id);
+            stagedDiscards.Remove(ev.Id);
+            return true;
+        });
+        removed += config.PendingSightings.RemoveAll(ev =>
+        {
+            if (ev.Zone != zone || ev.At > boundary.Ended) return false;
+            if (boundary.SpawnId == null && boundary.Outcome == "spawned" && ev.At == boundary.Ended)
+                RememberSpawn(zone, ev.SpawnId, ev.At);
+            sentSightings.Remove(ev.Id);
+            return true;
+        });
+        if (removed > 0) OutboxChanged();
+    }
+
+    private void ApplySnapshot(CounterReply reply)
+    {
+        if (reply.Protocol < 2)
+        {
+            ConnectionState = CounterConnectionState.Outdated;
+            return;
+        }
+        // Drain obsolete local observations before sending any queued counts on a new socket.
+        foreach (var boundary in reply.Boundaries)
+            if (boundary.Zone.World == world) ApplyBoundary(boundary);
+        Active.Clear();
+        sortedActive = null;
+        queuedCounts.Clear();
+        foreach (var row in reply.Active)
+            if (row.Zone.World == world) Active[row.Zone] = row;
+        ConnectionState = CounterConnectionState.Connected;
+        supportsPendingWindow = reply.SupportsPendingWindow;
+        retrySeconds = 5;
+        nextOutbox = DateTime.MinValue;
+        foreach (var (zone, finish) in pending.Where(entry => entry.Key.World == world).ToArray())
+        {
+            sentFinishes.Remove(zone);
+            if (finish.Epoch != Epoch(zone) || (finish.Submitted == null && !Active.ContainsKey(zone))) pending.Remove(zone);
+        }
+        foreach (var (zone, run) in local.Sessions.Where(entry => entry.Key.World == world).ToArray())
+        {
+            if (pending.ContainsKey(zone)) continue;
+            if (BelongsToRound(zone, run)) Publish(zone, run);
+            else local.Sessions.Remove(zone);
+        }
+        if (Active.ContainsKey(Services.CurrentZone)) CounterUpdated?.Invoke(Services.CurrentZone);
+    }
+}
