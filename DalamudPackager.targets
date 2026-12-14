@@ -2,8 +2,7 @@
   <Target Name="PackageRankSHelper" AfterTargets="Build"
           Condition="'$(Configuration)' == 'Debug' Or '$(Configuration)' == 'Release'">
     <PropertyGroup>
-      <MakePluginZip>false</MakePluginZip>
-      <MakePluginZip Condition="'$(Configuration)' == 'Release'">true</MakePluginZip>
+      <MakePluginZip Condition="'$(MakePluginZip)' == ''">false</MakePluginZip>
     </PropertyGroup>
     <Copy SourceFiles="$(OutputPath)images/icon.png" DestinationFolder="$(OutputPath)"
           SkipUnchangedFiles="true" Condition="'$(MakePluginZip)' == 'true'" />

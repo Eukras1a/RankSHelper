@@ -7,7 +7,7 @@ internal sealed class BearTracker(BearData data)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private sealed record TimerRow(string? WorldName, string? HuntKey, string? HuntName, uint Instance,
-        double? LastDeathTime, bool IsMaint, double? MissingCounter, double? Missing);
+        double? LastDeathTime, bool IsMaint, double? MissingCounter, double? Missing, JsonElement LastSeen);
     private sealed record TimerBatch(TimerRow?[]? Timers);
     private sealed class TimerIndex : Dictionary<(string World, string Hunt, uint Line), HuntStatus> { }
 
@@ -15,7 +15,8 @@ internal sealed class BearTracker(BearData data)
     // The indexes have no separate TTL and disappear with BearData's response strings.
     private readonly ConditionalWeakTable<string, Lazy<TimerIndex>> batches = new(), singles = new();
 
-    internal async Task<HuntStatus> Status(string world, string name, uint instance, bool allowSingle, CancellationToken token)
+    internal async Task<HuntStatus> Status(string world, string name, uint instance, bool allowSingle, CancellationToken token,
+        bool forCounter = false)
     {
         var key = (world, name, instance);
         if (BearIntervals.For(name) == null)
@@ -30,7 +31,10 @@ internal sealed class BearTracker(BearData data)
 
         var batch = await data.Timers(world).WaitAsync(token).ConfigureAwait(false);
         var index = batches.GetValue(batch.Json, static body => new(() => Parse(body, false))).Value;
-        if (index.TryGetValue(key, out var status)) return status;
+        // A sighting alone answers a display query. Counters still need the original
+        // single-world lookup when the batch has no last death and no missing marker.
+        if (index.TryGetValue(key, out var status) && (!forCounter || status.Window != null || status.Missing != 0))
+            return status;
 
         // Never turn a data-center query with absent lines into one request per world.
         if (!allowSingle) throw new InvalidDataException("计时列表缺少该分线记录，可选择单个服务器查询");
@@ -60,16 +64,22 @@ internal sealed class BearTracker(BearData data)
                 if (key == name) key = name[..space];
             }
             if (BearIntervals.For(key) is not { } hours) continue;
-            if ((single ? row.Missing : row.MissingCounter) > 0)
+            // Compare the rounded millisecond timestamps just as Extra does. Older
+            // sightings belong to the previous cycle and must not suppress a new window.
+            var seen = row.LastSeen.ValueKind == JsonValueKind.Number && row.LastSeen.TryGetDouble(out var stamp) &&
+                stamp is > 0 and < 253402300000d && Math.Round(stamp * 1000) > Math.Round((row.LastDeathTime ?? 0) * 1000)
+                ? (long)Math.Round(stamp * 1000) : 0;
+            var missing = (single ? row.Missing : row.MissingCounter) > 0;
+            if (missing || row.LastDeathTime is not (> 0 and < 253402300000d and var death))
             {
-                index[(world, key, line)] = new(0, 0, 1);
+                if (missing || seen > 0) index[(world, key, line)] = new(0, 0, missing ? 1 : 0) { Seen = seen };
                 continue;
             }
             // The web API carries Unix seconds including fractions, public/huntStatus uses milliseconds.
-            if (row.LastDeathTime is not (> 0 and < 253402300000d and var death)) continue;
             var open = death * 1000 + (row.IsMaint ? hours.MaintDelay : hours.Delay) * 3_600_000;
             var force = open + (row.IsMaint ? hours.MaintWindow : hours.Window) * 3_600_000;
-            if (force <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()) index[(world, key, line)] = new(open, force, 0);
+            if (force <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
+                index[(world, key, line)] = new(open, force, 0) { Seen = seen };
         }
         return index;
     }

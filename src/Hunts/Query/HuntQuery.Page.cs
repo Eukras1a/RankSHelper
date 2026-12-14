@@ -13,11 +13,11 @@ internal sealed partial class HuntQuery
 
     internal void Draw()
     {
-        UiWidgets.SectionHeader("熊站刷新查询", "查询各服务器 S 怪刷新窗口与候选点位，支持进图自动检测", FontAwesomeIcon.SearchLocation);
+        UiWidgets.SectionHeader("熊站刷新查询", "按刷新时间、天气和时段估算可触发时间，结果使用本地时间", FontAwesomeIcon.SearchLocation);
 
         UiWidgets.BeginCard("query_auto", accentLeft: UiTheme.Aether);
         var auto = config.QueryOnZoneChange;
-        if (UiWidgets.ToggleSwitch("##qry_auto", "进图时自动查询并在聊天栏提示", ref auto, "进入 S 怪所在地图时自动获取当前分线触发窗口"))
+        if (UiWidgets.ToggleSwitch("##qry_auto", "进图时自动查询并在聊天栏提示", ref auto, "进入 S 怪所在地图时自动查询当前分线的触发状态"))
         {
             config.QueryOnZoneChange = auto;
             config.Save();
@@ -26,11 +26,18 @@ internal sealed partial class HuntQuery
         {
             ImGui.Spacing();
             var autoPoints = config.ShowPointsOnZoneChange;
-            if (UiWidgets.ToggleSwitch("##qry_autopoints", "可触发时自动弹出候选点位地图", ref autoPoints, "到达最早可触发时间且记录有效时弹出点位窗口"))
+            if (UiWidgets.ToggleSwitch("##qry_autopoints", "可触发时自动弹出候选点位地图", ref autoPoints, "仅限需要点位且满足当前时间与天气条件的地图"))
             {
                 config.ShowPointsOnZoneChange = autoPoints;
                 config.Save();
             }
+        }
+        ImGui.Spacing();
+        var fishEyes = config.QueryFishEyes;
+        if (UiWidgets.ToggleSwitch("##qry_fish_eyes", "审判鳐时段外按使用鱼眼估算", ref fishEyes, "仅影响查询提示，不会使用技能或修改 Extra 设置"))
+        {
+            config.QueryFishEyes = fishEyes;
+            config.Save();
         }
         UiWidgets.EndCard();
         ImGui.Spacing();
@@ -90,7 +97,7 @@ internal sealed partial class HuntQuery
         ImGui.Spacing();
         if (UiWidgets.ActionButton(
                 "##qry_status_btn",
-                "查询刷新窗口",
+                "查询触发状态",
                 FontAwesomeIcon.Clock,
                 ButtonVariant.Primary,
                 disabled: statusTask != null))
@@ -134,22 +141,22 @@ internal sealed partial class HuntQuery
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (var row in results)
         {
-            var accent = row.Status is not { } st
-                ? UiTheme.Danger
-                : st.Missing != 0
-                    ? UiTheme.Warning
-                    : nowMs >= st.ExpectMaxTime
-                        ? UiTheme.Danger
-                        : st.CanTrigger(nowMs)
-                            ? UiTheme.Aether
-                            : UiTheme.TextMuted;
+            var outlook = row.Status?.Outlook(requested.Hunt.NpcId, nowMs, conditions);
+            var accent = row.Status switch
+            {
+                null => UiTheme.Danger,
+                { Seen: > 0 } => UiTheme.Success,
+                { Window: { } window } when nowMs < window.Open => UiTheme.TextSecondary,
+                _ when outlook is { CanAttempt: true } => UiTheme.Aether,
+                _ => UiTheme.Warning,
+            };
 
             UiWidgets.BeginCard($"qry_res_{row.World}", accentLeft: accent, padding: 12f);
             var rowPos = ImGui.GetCursorScreenPos();
             var rowW = UiWidgets.AvailWidth;
 
             ImGui.TextColored(UiTheme.TextPrimary, row.World);
-            if (row.Status is { } status)
+            if (row.Status is { } status && outlook is { } view)
             {
                 var btnW = UiTheme.Px(92f);
                 var btnH = UiTheme.Px(24f);
@@ -158,7 +165,16 @@ internal sealed partial class HuntQuery
                     StartPoints(requested, row.World);
 
                 ImGui.SetCursorScreenPos(new Vector2(rowPos.X, rowPos.Y + Math.Max(ImGui.GetFontSize() + UiTheme.Px(8f), btnH + UiTheme.Px(6f))));
-                UiWidgets.WindowTimeline(nowMs, status);
+                if (status.Seen > 0 || status.Window == null)
+                    ImGui.TextColored(accent, view.Phase);
+                else
+                    UiWidgets.WindowTimeline(nowMs, status.Window, view.Phase, accent);
+                if (view.Forecast is { } next)
+                {
+                    ImGui.Spacing();
+                    ImGui.TextColored(next.Unknown ? UiTheme.Warning : UiTheme.Aether, next.Label);
+                    if (ImGui.IsItemHovered()) ImGui.SetTooltip(next.Requirement);
+                }
             }
             else
             {

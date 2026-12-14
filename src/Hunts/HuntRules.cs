@@ -17,6 +17,15 @@ internal static class HuntRules
 
     internal static ReadOnlySpan<uint> Targets(uint territory) => Rules.GetValueOrDefault(territory)?.Targets;
 
+    // Keep in sync with Extra's CampingRule.UsesPoints and FateRule.NeedsPatrol.
+    internal static bool RequiresSpawnPoints(uint territory) => territory switch
+    {
+        135 or 139 or 153 or 397 or 614 or 816 or 956 or 960 or 1187 or 1188 => true, // 踩点挂机
+        141 or 815 or 958 or 1192 => true, // 特殊踩点
+        622 => true, // 太阳神草原：石人 FATE 成功后巡点
+        _ => false,
+    };
+
     internal static ReadOnlySpan<uint> KillTargets(uint territory) =>
         Rules.GetValueOrDefault(territory) is { KillsPerTarget: > 0 } rule ? rule.Targets : [];
 

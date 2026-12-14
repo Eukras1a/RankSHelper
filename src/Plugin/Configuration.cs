@@ -15,6 +15,7 @@ public sealed class Configuration : IPluginConfiguration
     public List<DiscardSighting> PendingSightings { get; set; } = [];
     public bool QueryOnZoneChange { get; set; } = true;
     public bool ShowPointsOnZoneChange { get; set; } = true;
+    public bool QueryFishEyes { get; set; }
     private bool dirty;
     private DateTime nextSave;
 

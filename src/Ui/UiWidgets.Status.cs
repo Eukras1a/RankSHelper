@@ -1,56 +1,21 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
 
 namespace RankSHelper.Ui;
 
 internal static partial class UiWidgets
 {
-    internal static void WindowTimeline(long nowMs, HuntStatus? status)
-    {
-        if (status == null) return;
-        if (status.Missing != 0)
-        {
-            Badge("熊站标记丢失，状态待确认", UiTheme.Warning, UiTheme.WarningSoft, FontAwesomeIcon.ExclamationTriangle);
-            return;
-        }
-        WindowTimeline(nowMs, status.Window);
-    }
-
-    internal static void WindowTimeline(long nowMs, TriggerWindow? window)
+    internal static void WindowTimeline(long nowMs, TriggerWindow? window, string? summary = null, Vector4? accent = null)
     {
         if (window == null) return;
         var availW = Math.Max(80f, AvailWidth);
         var isForced = nowMs >= window.Force;
         var isOpen = nowMs >= window.Open;
-        var prob = window.Probability(nowMs);
-
-        Vector4 color;
-        string phaseText;
-        float progress;
-        if (!isOpen)
-        {
-            color = UiTheme.TextSecondary;
-            var rem = TimeSpan.FromMilliseconds(Math.Max(0, window.Open - nowMs));
-            phaseText = $"不可触发 · 距进入窗口期约 {FormatDuration(rem)}";
-            progress = 0f;
-        }
-        else if (isForced)
-        {
-            color = UiTheme.Danger;
-            phaseText = "可触发 · 强制期 · 100%";
-            progress = 1f;
-        }
-        else
-        {
-            color = UiTheme.Aether;
-            phaseText = $"可触发 · 窗口期内 · {prob}%";
-            progress = window.Force > window.Open
-                ? Math.Clamp((float)(nowMs - window.Open) / (window.Force - window.Open), 0f, 1f)
-                : 1f;
-        }
-
-        var draw = ImGui.GetWindowDrawList();
+        var progress = !isOpen ? 0f : isForced ? 1f : (float)(nowMs - window.Open) / (window.Force - window.Open);
+        var color = accent ?? (isForced ? UiTheme.Danger : isOpen ? UiTheme.Aether : UiTheme.TextSecondary);
+        var phaseText = summary ?? (!isOpen
+            ? $"不可触发 · 距最早可触发约 {FormatDuration(TimeSpan.FromMilliseconds(window.Open - nowMs))}"
+            : isForced ? "强制期 · 100%" : $"刷新进度 · {window.Probability(nowMs)}%");
         var pos = ImGui.GetCursorScreenPos();
         var phaseSize = ImGui.CalcTextSize(phaseText);
         var openStr = FormatTime(window.Open);
@@ -58,11 +23,13 @@ internal static partial class UiWidgets
         var rangeStr = $"{openStr} → {forceStr}";
         var rangeSize = ImGui.CalcTextSize(rangeStr);
 
-        draw.AddText(pos, UiTheme.U32(color), phaseText);
+        ImGui.TextColored(color, phaseText);
         if (availW > phaseSize.X + rangeSize.X + UiTheme.Px(16f))
-            draw.AddText(new Vector2(pos.X + availW - rangeSize.X, pos.Y), UiTheme.U32(UiTheme.TextMuted), rangeStr);
+            ImGui.GetWindowDrawList().AddText(new Vector2(pos.X + availW - rangeSize.X, pos.Y), UiTheme.U32(UiTheme.TextMuted), rangeStr);
+        else if (ImGui.IsItemHovered())
+            ImGui.SetTooltip($"最早可触发时间至强制期 · {rangeStr}");
 
-        ImGui.SetCursorScreenPos(new Vector2(pos.X, pos.Y + phaseSize.Y + UiTheme.Px(5f)));
+        ImGui.SetCursorScreenPos(new Vector2(pos.X, ImGui.GetItemRectMax().Y + UiTheme.Px(5f)));
         var endColor = isForced ? UiTheme.Danger : isOpen ? UiTheme.GoldBright : UiTheme.TextMuted;
         var startColor = isForced ? UiTheme.Warning : isOpen ? UiTheme.Aether : UiTheme.TextMuted;
         ProgressBar(progress, availW, UiTheme.Px(6f), startColor, endColor);

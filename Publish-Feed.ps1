@@ -18,7 +18,7 @@ if (![Uri]::TryCreate($BaseUrl.Trim(), [UriKind]::Absolute, [ref]$site) -or
     throw '请输入 HTTPS 目录或 pluginmaster.json 的完整地址，不包含查询参数。'
 }
 $base = $site.AbsoluteUri.TrimEnd('/') -replace '(?i)/pluginmaster\.json$', ''
-if (!$OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot 'publish' }
+if (!$OutputDirectory) { $OutputDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'Publish' }
 $directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 $feed = Join-Path $directory 'pluginmaster.json'
 if ($Build -and !$env:DALAMUD_HOME) { $env:DALAMUD_HOME = Join-Path $env:APPDATA 'XIVLauncherCN/addon/Hooks/dev' }
@@ -28,15 +28,20 @@ function Get-PackagePath($name, $projectDirectory, $archive) {
 
     $project = Join-Path $projectDirectory "$name.csproj"
     $release = Join-Path $projectDirectory 'bin/Release'
+    $latest = Join-Path $release "$name/latest.zip"
     if ($Build -and (Test-Path -LiteralPath $project -PathType Leaf)) {
+        $started = [DateTime]::UtcNow
         Push-Location -LiteralPath $projectDirectory
         try {
-            dotnet build "$name.csproj" -c Release --output $release --nologo | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "$name Release 构建失败。" }
+            foreach ($platform in 'AnyCPU', 'x64') {
+                $makeZip = $platform -eq 'AnyCPU'
+                dotnet build "$name.csproj" -c Release --no-incremental --nologo "-p:Platform=$platform" "-p:MakePluginZip=$makeZip" | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw "$name Release ($platform) 构建失败。" }
+            }
         } finally { Pop-Location }
+        if ([IO.File]::GetLastWriteTimeUtc($latest) -lt $started) { throw "$name 本次构建未生成新的安装包 $latest。" }
+        return $latest
     }
-    $latest = Join-Path $release "$name/latest.zip"
-    if (Test-Path -LiteralPath $latest -PathType Leaf) { return $latest }
 
     # A maintainer can republish using the version already in the shared feed.
     if (Test-Path -LiteralPath $feed -PathType Leaf) {
@@ -72,12 +77,11 @@ function New-FeedEntry($name, $archive, $license) {
         $fileName = "$name-$version.zip"
         $files[$tempZip] = Join-Path $assetDir $fileName
         $icon = $zip.GetEntry('icon.png')
-        if ($icon) {
-            $tempIcon = Join-Path $assetDir "$runId.png.tmp"
-            $files[$tempIcon] = Join-Path $assetDir 'icon.png'
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($icon, $tempIcon)
-            $manifest | Add-Member -Force -NotePropertyName IconUrl -NotePropertyValue "$base/$name/icon.png"
-        }
+        if (!$icon) { throw "$name 安装包缺少 icon.png。" }
+        $tempIcon = Join-Path $assetDir "$runId.png.tmp"
+        $files[$tempIcon] = Join-Path $assetDir 'icon.png'
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($icon, $tempIcon)
+        $manifest | Add-Member -Force -NotePropertyName IconUrl -NotePropertyValue "$base/$name/icon.png"
     } finally { $zip.Dispose() }
 
     $download = "$base/$name/$fileName"
