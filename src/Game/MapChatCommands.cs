@@ -14,12 +14,13 @@ internal sealed unsafe class MapChatCommands : IDisposable
     private readonly CommandInfo command;
     private readonly Hook<ShellCommandModule.Delegates.ExecuteCommandInner>? hook;
 
-    internal MapChatCommands(Action showPoints, Action searchPopulation)
+    internal MapChatCommands(Action showPoints, Action searchPopulation, Action toggleTimer)
     {
         var queries = new Dictionary<string, (string Description, Action Run)>(StringComparer.OrdinalIgnoreCase)
         {
             ["map"] = ("向熊站查询当前地图的 S 怪候选点位", showPoints),
             ["user"] = ("查询当前地图人数", searchPopulation),
+            ["et"] = ("显示或隐藏开怪计时悬浮窗", toggleTimer),
         };
 
         // 卫月按第一个空格分发命令，帮助列表则用注册名自动生成「命令 → 描述」。
@@ -34,15 +35,16 @@ internal sealed unsafe class MapChatCommands : IDisposable
                 Services.Print($"{Prefix} {argument} → {entry.Description}");
         }) { ShowInHelp = false };
 
+        var names = string.Join("、", queries.Keys.Select(key => $"{Prefix} {key}"));
         var address = ShellCommandModule.Addresses.ExecuteCommandInner.Value;
         if (address == 0)
         {
-            Services.Print("当前游戏版本无法启用 /s map 和 /s user。");
+            Services.Print($"当前游戏版本无法启用 {names}。");
             return;
         }
         if (!Services.Commands.AddHandler(Prefix, command))
         {
-            Services.Print("/s 已被其他插件注册，无法启用地图查询命令。");
+            Services.Print($"/s 已被其他插件注册，无法启用 {names}。");
             return;
         }
         registered.Add(Prefix);
@@ -60,8 +62,8 @@ internal sealed unsafe class MapChatCommands : IDisposable
         catch (Exception ex)
         {
             Dispose();
-            Services.Log.Error(ex, "Failed to enable map chat commands");
-            Services.Print("无法启用 /s map 和 /s user。");
+            Services.Log.Error(ex, "Failed to enable /s commands");
+            Services.Print($"无法启用 {names}。");
         }
     }
 
@@ -76,9 +78,10 @@ internal sealed unsafe class MapChatCommands : IDisposable
 
     private static string? MapArgument(ReadOnlySpan<byte> text)
     {
-        if (text.Length < 6 || !Ascii.EqualsIgnoreCase(text[..2], "/s"u8) || text[2] is not ((byte)' ' or (byte)'\t'))
+        if (text.Length < 5 || !Ascii.EqualsIgnoreCase(text[..2], "/s"u8) || text[2] is not ((byte)' ' or (byte)'\t'))
             return null;
         var argument = text[3..].Trim(" \t"u8);
+        if (Ascii.EqualsIgnoreCase(argument, "et"u8)) return "et";
         if (Ascii.EqualsIgnoreCase(argument, "map"u8)) return "map";
         return Ascii.EqualsIgnoreCase(argument, "user"u8) ? "user" : null;
     }

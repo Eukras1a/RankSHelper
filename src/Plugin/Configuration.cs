@@ -13,6 +13,13 @@ public sealed class Configuration : IPluginConfiguration
     public bool CounterNoBackground { get; set; } = true;
     public bool CounterLocked { get; set; }
     public bool CounterCompact { get; set; }
+    public bool ShowTimerWindow { get; set; }
+    public bool TimerReminderEnabled { get; set; } = true;
+    public int TimerReminderSeconds { get; set; } = 10;
+    public string TimerReminderChannel { get; set; } = "/e";
+    public string TimerReminderText { get; set; } = "<se.1><se.1><se.1>";
+    public bool TimerFromChat { get; set; } = true;
+    public bool TimerChatTime { get; set; } = true;
     public List<DiscardObservation> PendingDiscards { get; set; } = [];
     public List<DiscardSighting> PendingSightings { get; set; } = [];
     public bool QueryOnZoneChange { get; set; } = true;

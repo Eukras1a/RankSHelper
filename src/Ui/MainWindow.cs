@@ -9,9 +9,10 @@ using RankSHelper.Ui;
 namespace RankSHelper;
 
 internal sealed class MainWindow(Configuration config, HuntCatalog catalog, KillCounter counter, CounterSync sync,
-    MapPopulation population, HuntQuery query, CounterWindow overlay, DiscardMenu discardMenu) : Window("S怪小助手###RankSHelper")
+    MapPopulation population, HuntQuery query, CounterWindow overlay, DiscardMenu discardMenu, TimerWindow timerWindow)
+    : Window("S怪小助手###RankSHelper")
 {
-    private enum NavTab { Counter, Cycles, Population, Query, Discard }
+    private enum NavTab { Counter, Cycles, Population, Query, Discard, Timer }
 
     private NavTab activeTab = NavTab.Counter;
     private readonly CounterPage counterPage = new(config, catalog, counter, sync, overlay.Widgets);
@@ -134,6 +135,8 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
                 activeTab = NavTab.Population;
             if (UiWidgets.SidebarNavItem("##nav_query", FontAwesomeIcon.SearchLocation, "熊站查询", activeTab == NavTab.Query))
                 activeTab = NavTab.Query;
+            if (UiWidgets.SidebarNavItem("##nav_timer", FontAwesomeIcon.Clock, "开怪计时", activeTab == NavTab.Timer))
+                activeTab = NavTab.Timer;
 
             var character = Services.Character;
             var lineHeight = ImGui.GetTextLineHeight();
@@ -151,7 +154,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             {
                 if (UiWidgets.ActionButton(
                         "##side_hud_btn",
-                        overlay.IsOpen ? "隐藏悬浮窗" : "显示悬浮窗",
+                        overlay.IsOpen ? "隐藏计数窗" : "显示计数窗",
                         overlay.IsOpen ? FontAwesomeIcon.EyeSlash : FontAwesomeIcon.Eye,
                         ButtonVariant.Secondary,
                         new Vector2(ImGui.GetContentRegionAvail().X, UiTheme.Px(30f))))
@@ -206,6 +209,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
                 case NavTab.Discard: discardPage.Draw(); break;
                 case NavTab.Population: population.Draw(); break;
                 case NavTab.Query: query.Draw(); break;
+                case NavTab.Timer: timerWindow.DrawPage(); break;
             }
         }
         ImGui.EndChild();

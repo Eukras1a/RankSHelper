@@ -102,7 +102,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
             const string label = "寄了点我";
             var buttonSize = new Vector2(ImGui.CalcTextSize(label).X + UiTheme.Px(40f), height);
             if (UiWidgets.ActionButton("##hud_report_failure", label, FontAwesomeIcon.SkullCrossbones,
-                    ButtonVariant.DangerOutline, buttonSize, disabled: reason != null))
+                    ButtonVariant.DangerOutline, buttonSize, disabled: reason != null, labelColor: UiTheme.Danger))
                 sync.ReportFailure();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip(reason ?? "报告本线本轮失败，本周期继续累计");

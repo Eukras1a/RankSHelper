@@ -52,7 +52,8 @@ internal static partial class UiWidgets
         FontAwesomeIcon? icon = null,
         ButtonVariant variant = ButtonVariant.Secondary,
         Vector2? size = null,
-        bool disabled = false)
+        bool disabled = false,
+        Vector4? labelColor = null)
     {
         var draw = ImGui.GetWindowDrawList();
         var labelSize = ImGui.CalcTextSize(label);
@@ -115,7 +116,7 @@ internal static partial class UiWidgets
             DrawCenteredIcon(draw, new Vector2(startX, pos.Y), new Vector2(iconW, btnSize.Y), ic, fg);
             startX += iconW + iconGap;
         }
-        draw.AddText(new Vector2(startX, pos.Y + (btnSize.Y - labelSize.Y) * 0.5f), UiTheme.U32(fg), label);
+        draw.AddText(new Vector2(startX, pos.Y + (btnSize.Y - labelSize.Y) * 0.5f), UiTheme.U32(labelColor ?? fg), label);
 
         return clicked && !disabled;
     }

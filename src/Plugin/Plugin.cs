@@ -19,6 +19,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly MapPopulation population;
     private readonly MapChatCommands mapCommands;
     private readonly HuntQuery query;
+    private readonly PullTimer timer;
+    private readonly TimerWindow timerWindow;
     private readonly MainWindow main;
     private readonly CounterMonitor monitor;
 
@@ -38,21 +40,25 @@ public sealed class Plugin : IDalamudPlugin
         var overlay = new CounterWindow(config, sync, catalog);
         monitor = new(catalog, sync, overlay);
         discardMenu = new(monitor, config);
-        main = new(config, catalog, counter, sync, population, query, overlay, discardMenu);
+        timer = new(config);
+        timerWindow = new(config, timer);
+        main = new(config, catalog, counter, sync, population, query, overlay, discardMenu, timerWindow);
         population.OpenRequested += main.OpenPopulation;
         windows.AddWindow(main);
         windows.AddWindow(overlay);
+        windows.AddWindow(timerWindow);
         windows.AddWindow(map);
         counter.CountChanged += monitor.OnCount;
         sync.CounterUpdated += monitor.ShowCounter;
         sync.RoundFinished += monitor.OnFinished;
         Register("/shelper", _ => main.ToggleMain(), "打开、还原或关闭「S怪小助手」");
         Register("/寄了", _ => sync.ReportFailure(), "击杀、采集或湖区舍弃次数达标后，报告当前分线触发失败");
-        mapCommands = new(query.CurrentPoints, () => { main.OpenPopulation(); population.Start(); });
+        mapCommands = new(query.CurrentPoints, () => { main.OpenPopulation(); population.Start(); }, timerWindow.ToggleVisibility);
         pi.UiBuilder.Draw += windows.Draw;
         pi.UiBuilder.OpenMainUi += main.ToggleMain;
         pi.UiBuilder.OpenConfigUi += main.ToggleMain;
         Services.Framework.Update += Update;
+        Services.Chat.CheckMessageHandled += timer.OnChat;
         Services.Client.Logout += Logout;
     }
 
@@ -65,6 +71,11 @@ public sealed class Plugin : IDalamudPlugin
     private void Update(IFramework framework)
     {
         var zone = Services.CurrentZone;
+        if (timer.UpdateAndTakeReminder(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } reminder && zone.World != 0)
+        {
+            try { reminder.Send(); }
+            catch (Exception ex) { Services.Log.Warning(ex, "Failed to send the pull timer reminder"); }
+        }
         sync.Update(zone);
         population.Update(zone);
         query.Update();
@@ -74,6 +85,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void Logout(int type, int code)
     {
+        timerWindow.Clear();
         discardMenu.Cancel();
         counter.Sessions.Clear();
         sync.Logout();
@@ -87,6 +99,7 @@ public sealed class Plugin : IDalamudPlugin
         discardMenu.Dispose();
         ipc.Dispose();
         Services.Framework.Update -= Update;
+        Services.Chat.CheckMessageHandled -= timer.OnChat;
         Services.Client.Logout -= Logout;
         Services.Plugin.UiBuilder.Draw -= windows.Draw;
         Services.Plugin.UiBuilder.OpenMainUi -= main.ToggleMain;
