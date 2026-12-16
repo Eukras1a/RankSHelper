@@ -2,11 +2,14 @@ using System.Text.Json;
 
 namespace RankSHelper;
 
-internal readonly record struct DiscardRule(uint Item, int StackSize);
+internal readonly record struct DiscardRule(uint Item, int StackSize)
+{
+    internal bool Matches(uint item, long quantity) => item != 0 && (Item == 0 || Item == item) && quantity >= StackSize;
+}
 
 internal static class HuntRules
 {
-    private sealed record CounterRule(uint[] Targets, int DiscardSize, int KillsPerTarget, int GathersRequired);
+    private sealed record CounterRule(uint[] Targets, int DiscardSize, int KillsPerTarget, int GathersRequired, int DiscardsRequired);
     private static readonly Dictionary<uint, CounterRule> Rules = LoadRules();
 
     private static Dictionary<uint, CounterRule> LoadRules()
@@ -32,7 +35,9 @@ internal static class HuntRules
     internal static int KillsPerTarget(uint territory) => Rules.GetValueOrDefault(territory)?.KillsPerTarget ?? 0;
     internal static bool IsKillTerritory(uint territory) => KillsPerTarget(territory) > 0;
     internal static int GathersRequired(uint territory) => Rules.GetValueOrDefault(territory)?.GathersRequired ?? 0;
-    internal static bool CanReportFailure(uint territory) => IsKillTerritory(territory) || GathersRequired(territory) > 0;
+    internal static int DiscardsRequired(uint territory) => Rules.GetValueOrDefault(territory)?.DiscardsRequired ?? 0;
+    internal static bool CanReportFailure(uint territory) =>
+        IsKillTerritory(territory) || GathersRequired(territory) > 0 || DiscardsRequired(territory) > 0;
 
     internal static DiscardRule? DiscardFor(uint territory) =>
         Rules.GetValueOrDefault(territory) is { DiscardSize: > 0 } rule ? new(rule.Targets[0], rule.DiscardSize) : null;

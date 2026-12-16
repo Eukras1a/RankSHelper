@@ -9,13 +9,14 @@ using RankSHelper.Ui;
 namespace RankSHelper;
 
 internal sealed class MainWindow(Configuration config, HuntCatalog catalog, KillCounter counter, CounterSync sync,
-    MapPopulation population, HuntQuery query, CounterWindow overlay) : Window("S怪小助手###RankSHelper")
+    MapPopulation population, HuntQuery query, CounterWindow overlay, DiscardMenu discardMenu) : Window("S怪小助手###RankSHelper")
 {
-    private enum NavTab { Counter, Cycles, Population, Query }
+    private enum NavTab { Counter, Cycles, Population, Query, Discard }
 
     private NavTab activeTab = NavTab.Counter;
     private readonly CounterPage counterPage = new(config, catalog, counter, sync, overlay.Widgets);
     private readonly CyclesPage cyclesPage = new(catalog, counter, sync, overlay.Widgets);
+    private readonly DiscardPage discardPage = new(config, catalog, discardMenu);
     private IDisposable? themeScope;
     private bool minimized;
     private Vector2? expandedSize;
@@ -127,6 +128,8 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
                 activeTab = NavTab.Counter;
             if (UiWidgets.SidebarNavItem("##nav_cycles", FontAwesomeIcon.Bolt, "触发周期", activeTab == NavTab.Cycles, activeCount, UiTheme.Aether))
                 activeTab = NavTab.Cycles;
+            if (UiWidgets.SidebarNavItem("##nav_discard", FontAwesomeIcon.TrashAlt, "物品舍弃", activeTab == NavTab.Discard))
+                activeTab = NavTab.Discard;
             if (UiWidgets.SidebarNavItem("##nav_pop", FontAwesomeIcon.Users, "地图人数", activeTab == NavTab.Population))
                 activeTab = NavTab.Population;
             if (UiWidgets.SidebarNavItem("##nav_query", FontAwesomeIcon.SearchLocation, "熊站查询", activeTab == NavTab.Query))
@@ -200,6 +203,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             {
                 case NavTab.Counter: counterPage.Draw(); break;
                 case NavTab.Cycles: cyclesPage.Draw(); break;
+                case NavTab.Discard: discardPage.Draw(); break;
                 case NavTab.Population: population.Draw(); break;
                 case NavTab.Query: query.Draw(); break;
             }

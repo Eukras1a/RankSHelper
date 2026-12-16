@@ -28,8 +28,8 @@ internal sealed class TriggerLog : IDisposable
         var item = (uint)(raw >= 1_000_000 && raw < 2_000_000 ? raw - 1_000_000 : raw);
         if (id == 720)
         {
-            if (HuntRules.DiscardFor(zone.Territory) is { } rule && (rule.Item == 0 || rule.Item == item)
-                && message.TryGetIntParameter(1, out var quantity) && quantity >= rule.StackSize)
+            if (HuntRules.DiscardFor(zone.Territory) is { } rule &&
+                message.TryGetIntParameter(1, out var quantity) && rule.Matches(item, quantity))
                 sync.RecordDiscard(zone);
             return;
         }

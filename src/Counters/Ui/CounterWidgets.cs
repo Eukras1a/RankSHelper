@@ -12,11 +12,10 @@ internal sealed class CounterWidgets(CounterSync sync, HuntCatalog catalog)
     {
         var targets = HuntRules.Targets(zone.Territory);
         var killsReq = HuntRules.KillsPerTarget(zone.Territory);
-        var required = killsReq > 0 ? killsReq : HuntRules.GathersRequired(zone.Territory);
+        var required = killsReq > 0 ? killsReq : Math.Max(HuntRules.GathersRequired(zone.Territory), HuntRules.DiscardsRequired(zone.Territory));
         var draw = ImGui.GetWindowDrawList();
         var availWidth = showBars ? UiWidgets.AvailWidth : 0f;
-        var hudMonster = !showBars && HuntRules.IsKillTerritory(zone.Territory);
-        var nameColor = UiTheme.U32(hudMonster ? UiTheme.TextWhite : UiTheme.TextSecondary);
+        var nameColor = UiTheme.U32(showBars ? UiTheme.TextSecondary : UiTheme.TextWhite);
         foreach (var target in targets)
         {
             var name = TargetName(zone, target);
@@ -33,7 +32,7 @@ internal sealed class CounterWidgets(CounterSync sync, HuntCatalog catalog)
             var numbersPos = new Vector2(pos.X + rowWidth - numbersWidth, pos.Y);
             var met = required > 0 && count >= required;
 
-            if (hudMonster)
+            if (!showBars)
                 draw.AddText(pos + new Vector2(UiTheme.Px(1f)), UiTheme.U32(UiTheme.BgWindow), name);
             draw.AddText(pos, nameColor, name);
             draw.AddText(numbersPos, UiTheme.U32(met ? UiTheme.Success : UiTheme.TextPrimary), countText);
@@ -54,5 +53,5 @@ internal sealed class CounterWidgets(CounterSync sync, HuntCatalog catalog)
             locations[zone] = Zone.WithInstance($"{catalog.WorldName(zone.World)} · {catalog.ZoneName(zone.Territory)}", zone.Instance);
 
     private string TargetName(Zone zone, uint id) => HuntRules.IsKillTerritory(zone.Territory)
-        ? catalog.NpcName(id) : id == 0 ? "舍弃次数" : catalog.ItemName(id);
+        ? catalog.NpcName(id) : id == 0 ? "本轮舍弃次数" : catalog.ItemName(id);
 }

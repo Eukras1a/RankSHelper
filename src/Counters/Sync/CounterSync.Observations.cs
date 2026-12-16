@@ -21,6 +21,20 @@ internal sealed partial class CounterSync
         }) > 0) OutboxChanged();
     }
 
+    internal string? DiscardUnavailable(Zone zone)
+    {
+        // 只有目击、没有击杀时间的记录也足以停止舍弃，保留计数流程自己的补查逻辑。
+        var timing = query.Timing(zone, forCounter: false);
+        if (!timing.Ready) return "正在确认当前分线的触发状态，请稍后再试。";
+        if (timing.Seen) return "熊站已记录当前分线的 S 怪目击，已取消舍弃。";
+        if (KnownWindow(zone, timing.Window) is not { } window) return "暂时无法确认最早可触发时间，已取消舍弃。";
+        if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < window.Open) return "当前分线不可触发，已取消舍弃。";
+        if (recentSpawns.GetValueOrDefault(zone).At >= window.Open ||
+            config.PendingSightings.Exists(s => s.Zone == zone && s.At >= window.Open && s.Player == character))
+            return "当前分线已目击 S 怪，已取消舍弃。";
+        return null;
+    }
+
     internal void RecordDiscard(Zone zone)
     {
         var player = Services.Character;
@@ -151,7 +165,9 @@ internal sealed partial class CounterSync
         localAttemptEnds[zone] = now;
         OutboxChanged();
         if (Ready) return true;
-        if (local.Sessions.Remove(zone, out var run) && HuntRules.CanReportFailure(zone.Territory)) PrintLocal(zone, "spawned", run, now);
+        // 舍弃按服务端确认的时间范围结算，本机可能只有本轮的一部分记录。
+        if (local.Sessions.Remove(zone, out var run) && HuntRules.DiscardFor(zone.Territory) == null)
+            PrintLocal(zone, "spawned", run, now);
         offlineFailures.Remove(zone);
         RoundFinished?.Invoke(zone);
         return true;

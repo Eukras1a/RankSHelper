@@ -15,6 +15,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CounterSync sync;
     private readonly ExtraIpc ipc;
     private readonly TriggerLog triggerLog;
+    private readonly DiscardMenu discardMenu;
     private readonly MapPopulation population;
     private readonly MapChatCommands mapCommands;
     private readonly HuntQuery query;
@@ -36,7 +37,8 @@ public sealed class Plugin : IDalamudPlugin
         population = new(catalog);
         var overlay = new CounterWindow(config, sync, catalog);
         monitor = new(catalog, sync, overlay);
-        main = new(config, catalog, counter, sync, population, query, overlay);
+        discardMenu = new(monitor, config);
+        main = new(config, catalog, counter, sync, population, query, overlay, discardMenu);
         population.OpenRequested += main.OpenPopulation;
         windows.AddWindow(main);
         windows.AddWindow(overlay);
@@ -45,7 +47,7 @@ public sealed class Plugin : IDalamudPlugin
         sync.CounterUpdated += monitor.ShowCounter;
         sync.RoundFinished += monitor.OnFinished;
         Register("/shelper", _ => main.ToggleMain(), "打开、还原或关闭「S怪小助手」");
-        Register("/寄了", _ => sync.ReportFailure(), "在击杀或采集次数达标后报告当前分线触发失败");
+        Register("/寄了", _ => sync.ReportFailure(), "击杀、采集或湖区舍弃次数达标后，报告当前分线触发失败");
         mapCommands = new(query.CurrentPoints, () => { main.OpenPopulation(); population.Start(); });
         pi.UiBuilder.Draw += windows.Draw;
         pi.UiBuilder.OpenMainUi += main.ToggleMain;
@@ -67,10 +69,12 @@ public sealed class Plugin : IDalamudPlugin
         population.Update(zone);
         query.Update();
         monitor.Update(zone);
+        discardMenu.Update(zone);
     }
 
     private void Logout(int type, int code)
     {
+        discardMenu.Cancel();
         counter.Sessions.Clear();
         sync.Logout();
         monitor.Logout();
@@ -80,6 +84,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        discardMenu.Dispose();
         ipc.Dispose();
         Services.Framework.Update -= Update;
         Services.Client.Logout -= Logout;

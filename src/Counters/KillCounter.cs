@@ -11,7 +11,7 @@ internal sealed class KillCounter : IDisposable
     {
         internal Dictionary<uint, long> Counts { get; } = [];
         internal string Source { get; } = Guid.NewGuid().ToString("N");
-        internal long Started { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        internal long Started { get; private set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         internal long LastUpdate { get; set; }
         internal long? Epoch { get; set; }
         internal List<long> Discards { get; } = [];
@@ -44,6 +44,13 @@ internal sealed class KillCounter : IDisposable
             PreviousCounts = new(CycleCounts()), CycleStarted = CycleStarted == 0 ? Started : CycleStarted,
             Failures = Failures + 1,
         };
+
+        internal void StartDiscardAttempt(uint target, long ended)
+        {
+            Started = ended;
+            Discards.RemoveAll(at => at <= ended);
+            Classify(target, Window);
+        }
 
         internal void Classify(uint target, TriggerWindow? window)
         {

@@ -83,8 +83,8 @@ internal static partial class UiWidgets
                 active ? UiTheme.TextPrimary : UiTheme.Danger),
             ButtonVariant.DangerOutline => (
                 Vector4.Zero,
-                hovered || active ? UiTheme.GoldBright : UiTheme.Danger,
-                active ? UiTheme.TextWhite : hovered ? UiTheme.GoldBright : UiTheme.Danger),
+                UiTheme.Danger,
+                hovered || active ? UiTheme.TextWhite : UiTheme.Danger),
             ButtonVariant.Ghost => (
                 active ? UiTheme.BgCardHover : hovered ? UiTheme.BgCard : Vector4.Zero,
                 hovered ? UiTheme.BorderSubtle : Vector4.Zero,

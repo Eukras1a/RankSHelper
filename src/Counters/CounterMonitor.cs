@@ -8,6 +8,10 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
     private Zone sightingZone;
     private uint visibleSpawn;
 
+    // 拆分和舍弃之间可能出现 S 怪，发出操作前直接复查附近目标。
+    internal string? DiscardUnavailable(Zone zone) => FindSpawn(zone) != 0
+        ? "附近已出现 S 怪，已取消舍弃。" : sync.DiscardUnavailable(zone);
+
     internal void OnCount(Zone zone, KillCounter.Session run)
     {
         sync.Publish(zone, run);
@@ -43,15 +47,18 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
             return;
         }
         overlay.UpdateAvailability(zone, sync.RefreshTiming(zone), NeedsCounter(zone));
-        if (catalog.ForTerritory(zone.Territory) is not { } hunt) return;
+        var spawn = FindSpawn(zone);
+        if (spawn == 0) visibleSpawn = 0;
+        else if (visibleSpawn != spawn && (sync.Ready || sync.HasRun(zone)) && sync.ReportSpawn(zone, spawn))
+            visibleSpawn = spawn;
+    }
+
+    private uint FindSpawn(Zone zone)
+    {
+        if (catalog.ForTerritory(zone.Territory) is not { } hunt) return 0;
         foreach (var obj in Services.Objects)
-        {
-            if (obj is not IBattleNpc npc || npc.NameId != hunt.NpcId || npc.IsDead) continue;
-            if (visibleSpawn != npc.EntityId && (sync.Ready || sync.HasRun(zone)) && sync.ReportSpawn(zone, npc.EntityId))
-                visibleSpawn = npc.EntityId;
-            return;
-        }
-        visibleSpawn = 0;
+            if (obj is IBattleNpc npc && npc.NameId == hunt.NpcId && !npc.IsDead) return npc.EntityId;
+        return 0;
     }
 
     internal void Logout()

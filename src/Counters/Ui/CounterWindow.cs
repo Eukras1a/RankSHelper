@@ -53,13 +53,6 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
     {
         var zone = Services.CurrentZone;
         DrawHudHeader(zone);
-        if (HuntRules.DiscardFor(zone.Territory) is { } rule)
-        {
-            var ruleText = rule.Item == 0
-                ? "手动舍弃任意物品 · 每次记 1 次"
-                : $"手动舍弃 {catalog.ItemName(rule.Item)} · ≥{rule.StackSize} 个/组";
-            ImGui.TextColored(UiTheme.GoldBright, ruleText);
-        }
 
         var own = sync.DisplayedLocal(zone);
         if (sync.Ready && sync.Active.TryGetValue(zone, out var shared))
@@ -76,9 +69,6 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         {
             ImGui.TextColored(UiTheme.TextSecondary, "当前地图暂无计数");
         }
-
-        if (sync.IsFinishing(zone))
-            ImGui.TextColored(UiTheme.Warning, "等待服务确认结算…");
     }
 
     private void DrawHudHeader(Zone zone)
@@ -124,7 +114,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         var pos = ImGui.GetCursorScreenPos();
         var clicked = ImGui.InvisibleButton("##hud_lock_toggle", new Vector2(size.X, height));
         var textY = MathF.Floor((height - size.Y) * 0.5f);
-        ImGui.GetWindowDrawList().AddText(pos + new Vector2(0f, textY), UiTheme.U32(UiTheme.GoldBright), lockLabel);
+        ImGui.GetWindowDrawList().AddText(pos + new Vector2(0f, textY), UiTheme.U32(UiTheme.TextSecondary), lockLabel);
         if (clicked)
         {
             config.CounterLocked = !config.CounterLocked;

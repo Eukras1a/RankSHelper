@@ -7,7 +7,8 @@ internal sealed partial class CounterSync
     private bool BelongsToRound(Zone zone, KillCounter.Session run)
     {
         if (!boundaries.TryGetValue(zone, out var last)) return run.Epoch is null or 0;
-        if (HuntRules.DiscardFor(zone.Territory) != null && run.Window != null) return run.Window.Open > last.Ended;
+        if (HuntRules.DiscardFor(zone.Territory) != null && run.Window != null)
+            return last.Outcome == "failed" ? run.LastUpdate > last.Ended && run.Window.Open > LastSpawned(zone) : run.Window.Open > last.Ended;
         return run.Epoch is { } epoch ? epoch == last.Id : run.Started > last.Ended;
     }
 

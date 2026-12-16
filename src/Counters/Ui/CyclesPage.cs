@@ -77,7 +77,8 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
 
     private void DrawCycleCard(CounterRound row, bool expanded, Action onToggle)
     {
-        var counts = row.CycleCounts ?? row.Counts;
+        // 湖区按本轮进度判断能否报告失败，周期累计单独保留在标题栏。
+        var counts = HuntRules.DiscardsRequired(row.Zone.Territory) > 0 ? row.Counts : row.CycleCounts ?? row.Counts;
         var started = row.CycleStarted == 0 ? row.Started : row.CycleStarted;
         var accent = row.Failures > 0 ? UiTheme.Danger : row.Window != null ? UiTheme.Aether : UiTheme.Gold;
 

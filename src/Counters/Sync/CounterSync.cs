@@ -19,7 +19,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
     internal string ConnectedCharacter => character;
     private ulong contentId;
     private bool outboxChanged = true, hasDiscards, hasSightings;
-    private bool supportsPendingWindow;
+    private bool supportsPendingWindow, supportsDiscardFailure;
     private DateTime nextIdentityCheck, nextCleanup, nextOutbox, publishAt;
     private (Zone Zone, TriggerWindow? Window) announcedWindow;
     internal Dictionary<Zone, CounterRound> Active { get; } = [];
@@ -120,7 +120,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         sentFinishes.Clear();
         sentDiscards.Clear();
         stagedDiscards.Clear();
-        supportsPendingWindow = false;
+        supportsPendingWindow = supportsDiscardFailure = false;
         sentSightings.Clear();
         announcedWindow = default;
         ConnectionState = state;

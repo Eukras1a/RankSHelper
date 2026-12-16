@@ -18,6 +18,7 @@ internal sealed class CounterReply
     public string? EventId { get; init; }
     public CounterNotice? Notice { get; init; }
     public bool SupportsPendingWindow { get; init; }
+    public bool SupportsDiscardFailure { get; init; }
     public bool PendingWindow { get; init; }
     public TriggerWindow? Window { get; init; }
     public int Protocol { get; init; }

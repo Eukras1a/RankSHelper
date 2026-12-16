@@ -1,9 +1,10 @@
-/README.md
 /.vs/
 /bin/
 /obj/
 /publish/
 /server/
+
+*.md
 
 # Local tests and test results
 test/

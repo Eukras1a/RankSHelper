@@ -9,7 +9,7 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
 {
     internal void Draw()
     {
-        UiWidgets.SectionHeader("实时触发计数", "自动追踪击杀、采集与手动舍弃进度，支持跨线实时同步", FontAwesomeIcon.Bullseye);
+        UiWidgets.SectionHeader("实时触发计数", "自动追踪击杀、采集与舍弃进度，支持跨线实时同步", FontAwesomeIcon.Bullseye);
 
         var zone = Services.CurrentZone;
         if (!HuntRules.Targets(zone.Territory).IsEmpty)
@@ -43,7 +43,7 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
 
         UiWidgets.BeginCard("cnt_settings", accentLeft: UiTheme.Aether);
         var enabled = config.CountKills;
-        if (UiWidgets.ToggleSwitch("##cfg_count_kills", "记录触发计数", ref enabled, "自动统计本人及召唤物击杀、本人采集与手动舍弃"))
+        if (UiWidgets.ToggleSwitch("##cfg_count_kills", "记录触发计数", ref enabled, "自动统计本人及召唤物击杀、本人采集与物品舍弃"))
         {
             config.CountKills = enabled;
             config.Save();

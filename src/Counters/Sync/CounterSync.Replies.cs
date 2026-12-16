@@ -99,7 +99,12 @@ internal sealed partial class CounterSync
         }
         if (local.Sessions.TryGetValue(zone, out var run))
         {
-            if (run.Started < boundary.Ended || (run.Started == boundary.Ended && run.Epoch != null) ||
+            if (boundary.Outcome == "failed" && HuntRules.DiscardFor(zone.Territory) is { } discard)
+            {
+                run.StartDiscardAttempt(discard.Item, boundary.Ended);
+                if (run.Discards.Count == 0) local.Sessions.Remove(zone);
+            }
+            else if (run.Started < boundary.Ended || (run.Started == boundary.Ended && run.Epoch != null) ||
                 (run.Window != null && run.Window.Open <= boundary.Ended && HuntRules.DiscardFor(zone.Territory) != null))
                 local.Sessions.Remove(zone);
             else run.Epoch = boundary.Id;
@@ -141,12 +146,14 @@ internal sealed partial class CounterSync
             if (row.Zone.World == world) Active[row.Zone] = row;
         ConnectionState = CounterConnectionState.Connected;
         supportsPendingWindow = reply.SupportsPendingWindow;
+        supportsDiscardFailure = reply.SupportsDiscardFailure;
         retrySeconds = 5;
         nextOutbox = DateTime.MinValue;
         foreach (var (zone, finish) in pending.Where(entry => entry.Key.World == world).ToArray())
         {
             sentFinishes.Remove(zone);
-            if (finish.Epoch != Epoch(zone) || (finish.Submitted == null && !Active.ContainsKey(zone))) pending.Remove(zone);
+            if (finish.Epoch != Epoch(zone) || (finish.Submitted == null && !Active.ContainsKey(zone)) ||
+                (!supportsDiscardFailure && HuntRules.DiscardsRequired(zone.Territory) > 0)) pending.Remove(zone);
         }
         foreach (var (zone, run) in local.Sessions.Where(entry => entry.Key.World == world).ToArray())
         {

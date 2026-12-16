@@ -4,7 +4,7 @@ namespace RankSHelper;
 
 internal sealed record QueryResult(string World, HuntStatus? Status, string? Error);
 internal sealed record QueryKey(Hunt Hunt, uint Instance);
-internal readonly record struct HuntTiming(bool Ready, TriggerWindow? Window);
+internal readonly record struct HuntTiming(bool Ready, TriggerWindow? Window, bool Seen = false);
 
 internal sealed partial class HuntQuery : IDisposable
 {
@@ -182,13 +182,15 @@ internal sealed partial class HuntQuery : IDisposable
         catch (Exception ex) { return new(world, null, ErrorText(ex)); }
     }
 
-    internal HuntTiming Timing(Zone zone)
+    internal HuntTiming Timing(Zone zone, bool forCounter = true)
     {
         if (catalog.ForTerritory(zone.Territory) is not { } hunt) return new(true, null);
         // BearData returns completed tasks on cache hits, including failures during backoff.
         // A finished but unavailable window must not block the counter's sighting/finish queue.
-        var task = FetchOne(catalog.WorldName(zone.World), hunt.BearKey, zone.Instance, true, lifetime.Token, forCounter: true);
-        return task.IsCompletedSuccessfully ? new(true, task.Result.Status?.Window) : new(false, null);
+        var task = FetchOne(catalog.WorldName(zone.World), hunt.BearKey, zone.Instance, true, lifetime.Token, forCounter);
+        if (!task.IsCompletedSuccessfully) return default;
+        var status = task.Result.Status;
+        return new(true, status?.Window, status?.Seen > 0);
     }
 
     private void StartPoints(QueryKey key, string world, CancellationToken? automatic = null)

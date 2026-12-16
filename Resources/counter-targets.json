@@ -12,7 +12,7 @@
   "817": { "targets": [8789, 8598, 8599], "killsPerTarget": 100 },
   "957": { "targets": [10697, 10698, 10701], "killsPerTarget": 100 },
   "959": { "targets": [10461, 10462, 10463], "killsPerTarget": 100 },
-  "621": { "targets": [0], "discardSize": 1 },
+  "621": { "targets": [0], "discardSize": 1, "discardsRequired": 50 },
   "813": { "targets": [27850], "discardSize": 1 },
   "961": { "targets": [36256], "discardSize": 5 },
   "1189": { "targets": [7767], "discardSize": 50 }
