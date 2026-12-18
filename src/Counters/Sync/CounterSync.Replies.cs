@@ -32,7 +32,7 @@ internal sealed partial class CounterSync
                 messages.Brief(notice);
                 break;
             case "Detail" when reply.Round is { } detail:
-                messages.Detail(detail);
+                messages.Detail(detail, character);
                 break;
             case "DiscardAck" when reply.EventId is { } id:
                 if (!sentDiscards.Remove(id)) break;

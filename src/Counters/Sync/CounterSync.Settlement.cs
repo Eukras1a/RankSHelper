@@ -76,10 +76,15 @@ internal sealed partial class CounterSync
     private void PrintLocal(Zone zone, string outcome, KillCounter.Session run, long now)
     {
         var window = query.Timing(zone).Window;
-        var totals = run.CycleCounts();
+        var progress = window?.Probability(now);
+        if (run.CycleTotal == 0)
+        {
+            messages.Brief(new(0, zone, outcome, progress));
+            return;
+        }
         messages.Detail(new(0, zone, run.Started, run.LastUpdate, now, outcome, character, new(run.Counts),
-            totals.Count == 0 ? [] : new() { [character] = run.CycleTotal }, window, window?.Probability(now),
-            totals, run.CycleStarted == 0 ? run.Started : run.CycleStarted, run.Failures + (outcome == "failed" ? 1 : 0)));
+            new() { [character] = run.CycleTotal }, window, progress, run.CycleCounts(),
+            run.CycleStarted == 0 ? run.Started : run.CycleStarted, run.Failures + (outcome == "failed" ? 1 : 0)), character);
     }
 
     private void SendFinish(Zone zone, PendingFinish finish)
