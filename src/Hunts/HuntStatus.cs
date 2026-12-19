@@ -16,14 +16,14 @@ internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, in
 
     internal HuntOutlook Outlook(uint huntId, long now, HuntConditions conditions)
     {
-        if (Seen > 0) return new(false, $"熊站已目击 · {LocalTime(Seen)}");
-        if (Window == null) return new(false, Missing != 0 ? "熊站标记丢失，状态待确认" : "刷新时间未知");
+        if (Seen > 0) return new(null, $"熊站已目击 · {LocalTime(Seen)}");
+        if (Window == null) return new(null, Missing != 0 ? "熊站标记丢失，状态待确认" : "刷新时间未知");
         var forecast = conditions.Forecast(huntId, Window.Open, now);
         if (now < Window.Open) return new(false, $"不可触发 · 预计 {LocalTime(Window.Open)}", forecast);
 
         var phase = now >= Window.Force ? "强制期" : $"刷新进度 {Window.Probability(now)}%";
         if (forecast == null) return new(true, $"可触发 · {phase}");
-        if (forecast.Unknown) return new(false, $"待确认 · {phase}", forecast);
+        if (forecast.Unknown) return new(null, $"待确认 · {phase}", forecast);
         if (forecast.Active) return new(true, $"{phase} · {forecast.Detail}", forecast);
         var detail = conditions.For(huntId, now)?.Detail ?? "时段未满足";
         return new(false, $"不可触发 · {phase} · {detail}", forecast);
@@ -33,8 +33,10 @@ internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, in
         DateTimeOffset.FromUnixTimeMilliseconds(at).ToLocalTime().ToString("MM/dd HH:mm");
 }
 
-internal readonly record struct HuntOutlook(bool CanAttempt, string Phase, AttemptWindow? Forecast = null)
+internal readonly record struct HuntOutlook(bool? Triggerable, string Phase, AttemptWindow? Forecast = null)
 {
+    internal bool CanAttempt => Triggerable == true;
+
     internal string Message => Forecast switch
     {
         { Active: true } current => $"{current.Label} · {Phase}",

@@ -147,7 +147,9 @@ internal sealed partial class HuntQuery : IDisposable
             return;
         }
         var outlook = Evaluate(key, status);
-        Services.Print($"{location} · {key.Hunt.Name} · {outlook.Message}");
+        var notice = $"{location} · {key.Hunt.Name} · {outlook.Message}";
+        if (outlook.Triggerable is { } triggerable) Services.PrintOutcome(notice, triggerable);
+        else Services.Print(notice);
         if (config.ShowPointsOnZoneChange && HuntRules.RequiresSpawnPoints(key.Hunt.Territory) && outlook.CanAttempt)
             pendingEntryMap = (key, row.World, status);
     }
