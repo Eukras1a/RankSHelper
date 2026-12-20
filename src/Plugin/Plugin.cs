@@ -35,13 +35,13 @@ public sealed class Plugin : IDalamudPlugin
         counter = new(config);
         sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog));
         ipc = new(pi, query.Data, sync);
-        triggerLog = new(config, counter, sync);
         population = new(catalog);
         var overlay = new CounterWindow(config, sync, catalog);
         monitor = new(catalog, sync, overlay);
         discardMenu = new(monitor, config);
         timer = new(config);
         timerWindow = new(config, timer);
+        triggerLog = new(config, counter, sync, timerWindow.ShowOnPresence);
         main = new(config, catalog, counter, sync, population, query, overlay, discardMenu, timerWindow);
         population.OpenRequested += main.OpenPopulation;
         windows.AddWindow(main);
@@ -85,7 +85,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void Logout(int type, int code)
     {
-        timerWindow.Clear();
+        timerWindow.Logout();
         discardMenu.Cancel();
         counter.Sessions.Clear();
         sync.Logout();

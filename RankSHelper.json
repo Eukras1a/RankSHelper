@@ -4,7 +4,7 @@
   "IconUrl": "https://eukrasia.top/main/RankSHelper/icon.png",
   "Punchline": "S怪触发小助手",
   "Description": "帮你更好地触发S怪",
-  "Changelog": "优化播报逻辑",
+  "Changelog": "修复进图的窗口期显示时间重复问题",
   "ApplicableVersion": "any",
   "Tags": [ "狩猎", "S怪", "RankSHelper" ]
 }

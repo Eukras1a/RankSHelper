@@ -40,13 +40,26 @@ internal sealed class TimerWindow : Window
 
     internal void ToggleVisibility() => SetVisible(!IsOpen);
 
+    internal void ShowOnPresence()
+    {
+        if (config.ShowTimerOnPresence) IsOpen = true;
+    }
+
     private void SetVisible(bool visible)
     {
-        IsOpen = config.ShowTimerWindow = visible;
+        IsOpen = visible;
+        if (config.ShowTimerWindow == visible) return;
+        config.ShowTimerWindow = visible;
         config.Save();
     }
 
-    internal void Clear()
+    internal void Logout()
+    {
+        Clear();
+        IsOpen = config.ShowTimerWindow;
+    }
+
+    private void Clear()
     {
         timer.Clear();
         draft = null;
@@ -82,6 +95,12 @@ internal sealed class TimerWindow : Window
         var visible = IsOpen;
         if (UiWidgets.ToggleSwitch("##timer_window", "显示计时悬浮窗（/s et）", ref visible))
             SetVisible(visible);
+        var presence = config.ShowTimerOnPresence;
+        if (UiWidgets.ToggleSwitch("##timer_presence", "感知到 S 怪气息时自动显示计时悬浮窗", ref presence))
+        {
+            config.ShowTimerOnPresence = presence;
+            config.Save();
+        }
         var auto = config.TimerFromChat;
         if (UiWidgets.ToggleSwitch("##timer_auto", "自动采用喊话和呼喊中的 ET", ref auto))
         {

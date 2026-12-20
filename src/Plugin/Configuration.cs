@@ -14,6 +14,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool CounterLocked { get; set; }
     public bool CounterCompact { get; set; }
     public bool ShowTimerWindow { get; set; }
+    public bool ShowTimerOnPresence { get; set; } = true;
     public bool TimerReminderEnabled { get; set; } = true;
     public int TimerReminderSeconds { get; set; } = 10;
     public string TimerReminderChannel { get; set; } = "/e";

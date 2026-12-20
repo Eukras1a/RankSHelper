@@ -19,7 +19,11 @@ internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, in
         if (Seen > 0) return new(null, $"熊站已目击 · {LocalTime(Seen)}");
         if (Window == null) return new(null, Missing != 0 ? "熊站标记丢失，状态待确认" : "刷新时间未知");
         var forecast = conditions.Forecast(huntId, Window.Open, now);
-        if (now < Window.Open) return new(false, $"不可触发 · 预计 {LocalTime(Window.Open)}", forecast);
+        if (now < Window.Open)
+        {
+            var summary = forecast is { Unknown: false } ? "不可触发" : $"不可触发 · 预计 {LocalTime(Window.Open)}";
+            return new(false, summary, forecast);
+        }
 
         var phase = now >= Window.Force ? "强制期" : $"刷新进度 {Window.Probability(now)}%";
         if (forecast == null) return new(true, $"可触发 · {phase}");

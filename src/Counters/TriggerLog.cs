@@ -8,19 +8,27 @@ internal sealed class TriggerLog : IDisposable
     private readonly KillCounter counter;
     private readonly CounterSync sync;
     private readonly Configuration config;
+    private readonly Action onPresence;
     private (Zone Zone, uint Item, uint Message, long Tick) lastGather;
 
-    internal TriggerLog(Configuration config, KillCounter counter, CounterSync sync)
+    internal TriggerLog(Configuration config, KillCounter counter, CounterSync sync, Action onPresence)
     {
         this.config = config;
         this.counter = counter;
         this.sync = sync;
+        this.onPresence = onPresence;
         Services.Chat.LogMessage += OnLog;
     }
 
     private void OnLog(ILogMessage message)
     {
         var id = message.LogMessageId;
+        // 进图和图内触发都会收到这条气息提示，读图时角色和分线信息可能尚未就绪。
+        if (id == 9331)
+        {
+            onPresence();
+            return;
+        }
         if (!config.CountKills || id is not (720 or 1049 or 1050 or 1053 or 1054 or 3512 or 3559) ||
             !message.TryGetIntParameter(0, out var raw) || raw <= 0) return;
         var zone = Services.CurrentZone;
