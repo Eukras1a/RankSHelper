@@ -14,6 +14,15 @@ internal sealed partial class CounterSync
 
     internal void Publish(Zone zone, KillCounter.Session run)
     {
+        // 成功重置后仍可能收到延迟的击杀日志。先清掉本机记录，避免重连时以新轮次重新发布。
+        var spawned = CountCutoff(zone);
+        if (spawned > 0 && ClosedCycle(spawned, run.Started,
+            run.Window ?? Active.GetValueOrDefault(zone)?.Window ?? query.Timing(zone).Window))
+        {
+            queuedCounts.Remove(zone);
+            local.Sessions.Remove(zone);
+            return;
+        }
         if (!Ready || zone.World != world || pending.ContainsKey(zone) || offlineFailures.ContainsKey(zone) ||
             run.Counts.Count == 0 || HuntRules.DiscardFor(zone.Territory) != null) return;
         run.Epoch = Epoch(zone);

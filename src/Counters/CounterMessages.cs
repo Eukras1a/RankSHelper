@@ -16,30 +16,32 @@ internal sealed class CounterMessages(HuntCatalog catalog)
     internal void Brief(CounterNotice notice) => Services.PrintOutcome(
         $"{Place(notice.Zone)} · {(notice.Outcome == "spawned" ? "触发成功" : "寄了")}，{Progress(notice.Probability)}。", notice.Outcome == "spawned");
 
-    internal void Detail(CounterRound row, string character)
+    internal void Detail(CounterRound row)
     {
         if (row.Ended is not { } ended || row.Outcome == null) return;
-        var success = row.Outcome == "spawned";
-        void Print(string line) => Services.PrintOutcome(line, success);
-        var own = row.Contributors?.GetValueOrDefault(character) ?? 0;
-        var totals = row.CycleCounts ?? row.Counts;
-        var kind = HuntRules.IsKillTerritory(row.Zone.Territory) ? "击杀" : HuntRules.GathersRequired(row.Zone.Territory) > 0 ? "采集" : "舍弃";
-        Print($"{Place(row.Zone)} · {CounterSync.OutcomeName(row.Outcome)}，{Progress(row.Probability)}，本周期{kind} {row.CycleTotal} 次，你参与 {own} 次。");
-        if (row.Failures > 0) Print(success ? $"本周期已寄 {row.Failures} 次。" : $"本轮{kind} {row.AttemptTotal} 次，本周期已寄 {row.Failures} 次。");
+        Brief(new(row.Id, row.Zone, row.Outcome, row.Probability));
+        void Print(string line) => Services.PrintOutcome(line, row.Outcome == "spawned", prefix: false);
         long? earliest = row.Window is { } window && window.Open <= ended ? window.Open : null;
-        if (earliest == null && kind == "舍弃") Print($"结算时间 {Time(ended)}，最早可触发时间未知。");
+        if (earliest == null && HuntRules.DiscardFor(row.Zone.Territory) != null)
+            Print($"结算时间 {Time(ended)}，最早可触发时间未知。");
         else
         {
             var start = earliest ?? (row.CycleStarted > 0 && row.CycleStarted <= ended ? row.CycleStarted : row.Started);
             var duration = ended > start ? UiWidgets.FormatDuration(TimeSpan.FromMilliseconds(ended - start)) : "0秒";
             Print($"{(earliest.HasValue ? "最早可触发" : "首次记录")} {Time(start)}，结算 {Time(ended)}，历时 {duration}。");
         }
-        foreach (var (id, n) in totals.OrderBy(p => p.Key))
+        if (!HuntRules.IsKillTerritory(row.Zone.Territory))
         {
-            var name = HuntRules.IsKillTerritory(row.Zone.Territory) ? catalog.NpcName(id) : id == 0 ? "任意物品" : catalog.ItemName(id);
-            Print($"{name} × {n}");
+            foreach (var (id, n) in (row.CycleCounts ?? row.Counts).OrderBy(p => p.Key))
+                Print($"{(id == 0 ? "任意物品" : catalog.ItemName(id))} × {n}");
         }
-        foreach (var group in row.RankedContributors.Chunk(5))
-            Print(string.Join("，", group.Select(x => $"{x.Key}-{x.Value}")));
+        foreach (var (player, total) in row.RankedContributors)
+        {
+            if (total <= 0) continue;
+            Print($"{player}-{total}");
+            if (row.KillCountsByPlayer?.GetValueOrDefault(player) is not { } counts) continue;
+            foreach (var (id, n) in counts.OrderBy(p => p.Key))
+                if (n > 0) Print($"{catalog.NpcName(id)} x {n}");
+        }
     }
 }

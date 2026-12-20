@@ -26,7 +26,7 @@ internal sealed partial class CounterSync
         // 只有目击、没有击杀时间的记录也足以停止舍弃，保留计数流程自己的补查逻辑。
         var timing = query.Timing(zone, forCounter: false);
         if (!timing.Ready) return "正在确认当前分线的触发状态，请稍后再试。";
-        if (timing.Seen) return "熊站已记录当前分线的 S 怪目击，已取消舍弃。";
+        if (timing.SeenAt > 0) return "熊站已记录当前分线的 S 怪目击，已取消舍弃。";
         if (KnownWindow(zone, timing.Window) is not { } window) return "暂时无法确认最早可触发时间，已取消舍弃。";
         if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < window.Open) return "当前分线不可触发，已取消舍弃。";
         if (recentSpawns.GetValueOrDefault(zone).At >= window.Open ||
@@ -40,14 +40,31 @@ internal sealed partial class CounterSync
         var player = Services.Character;
         if (player.Length == 0 || !config.CountKills || HuntRules.DiscardFor(zone.Territory) == null) return;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var window = KnownWindow(zone, query.Timing(zone).Window);
-        if (window != null && now < window.Open) return;
+        var timing = query.Timing(zone);
+        var window = KnownWindow(zone, timing.Window);
+        if ((window != null && now < window.Open) || ClosedCycle(CountCutoff(zone), now, window ?? timing.Window)) return;
         config.PendingDiscards.Add(new(Guid.NewGuid().ToString("N"), player, zone, now, window));
         OutboxChanged();
     }
 
     private long LastSpawned(Zone zone) => boundaries.GetValueOrDefault(zone) is { } b
         ? Math.Max(b.Spawned, b.Outcome == "spawned" ? b.Ended : 0) : 0;
+
+    // 离线时本机先收尾，仍须保留目击前的舍弃事件供重连结算。
+    private long CountCutoff(Zone zone)
+    {
+        var spawned = LastSpawned(zone);
+        if (!Ready)
+            foreach (var ev in config.PendingSightings)
+                if (ev.Zone == zone && ev.Player == character) spawned = Math.Max(spawned, ev.At);
+        return spawned;
+    }
+
+    // 成功后各客户端的时钟可能略有偏差。新周期已确认时按实际时间，否则沿用一天的去重期限。
+    private static bool ClosedCycle(long spawned, long at, TriggerWindow? window) =>
+        spawned > 0 && (at <= spawned || (window != null
+            ? window.Open <= spawned || window.Open > at
+            : at - spawned < TimeSpan.FromDays(1).TotalMilliseconds));
 
     internal TriggerWindow? KnownWindow(Zone zone, TriggerWindow? bear)
     {
@@ -117,25 +134,31 @@ internal sealed partial class CounterSync
 
     private void FlushSightings()
     {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         for (var i = 0; i < config.PendingSightings.Count; i++)
         {
             var ev = config.PendingSightings[i];
             if (ev.Player != character || sentSightings.Contains(ev.Id)) continue;
             var timing = ev.Window != null ? new HuntTiming(true, ev.Window) : query.Timing(ev.Zone);
             if (!timing.Ready) continue;
-            if (IsKnownSpawn(ev.Zone, ev.SpawnId, ev.At, timing.Window))
+            var window = SightingWindow(timing.Window, ev.At);
+            var presenceAt = LivePresence(ev.PresenceAt, ev.At, now, timing.SeenAt);
+            // 旧服务会无条件播报。暂存普通目击等待升级，但不能阻塞下一周期的舍弃。
+            var unsupported = presenceAt == null && !supportsSilentSightings;
+            if (IsKnownSpawn(ev.Zone, ev.SpawnId, ev.At, window) ||
+                (unsupported && (now - ev.At >= TimeSpan.FromDays(1).TotalMilliseconds || timing.Window?.Open > ev.At)))
             {
                 config.PendingSightings.RemoveAt(i--);
                 OutboxChanged();
                 continue;
             }
+            if (unsupported) continue;
             // Confirmed-window frames precede this sighting on the same socket. Unknown-window frames need a staging ACK.
             if (hasDiscards && config.PendingDiscards.Exists(d => d.Zone == ev.Zone && d.Player == character && d.At <= ev.At &&
                 !(d.Window != null && sentDiscards.Contains(d.Id)) && !stagedDiscards.Contains(d.Id))) continue;
             if (pending.TryGetValue(ev.Zone, out var prior) && prior.At <= ev.At && !sentFinishes.Contains(ev.Zone)) continue;
             FlushCount(ev.Zone);
-            socket!.Send(new { type = "Sighting", eventId = ev.Id, ev.Zone, ev.At, ev.SpawnId,
-                window = timing.Window is { } w && w.Open <= ev.At ? w : null });
+            socket!.Send(new { type = "Sighting", eventId = ev.Id, ev.Zone, ev.At, ev.SpawnId, presenceAt, window });
             sentSightings.Add(ev.Id);
         }
     }
@@ -146,27 +169,34 @@ internal sealed partial class CounterSync
             recentSpawns[zone] = (id, at);
     }
 
-    // Match the store's 24-hour actor guard and allow reuse in a newly opened window.
-    private static bool SameSpawn(long last, long at, TriggerWindow? window) =>
-        at - last < TimeSpan.FromDays(1).TotalMilliseconds && (window == null || window.Open <= last || window.Open > at);
+    private static long? LivePresence(long? presenceAt, long sighted, long now, long bearSeen) =>
+        presenceAt is > 0 and var signal && signal <= sighted && now - signal is >= 0 and <= SpawnPresence.MaxAge &&
+        (bearSeen <= 0 || now - bearSeen <= SpawnPresence.MaxAge) ? signal : null;
+
+    // 补报时熊站可能已显示下一周期，只能使用目击当时已生效的时间。
+    private static TriggerWindow? SightingWindow(TriggerWindow? window, long at) => window?.Open <= at ? window : null;
 
     private bool IsKnownSpawn(Zone zone, uint id, long at, TriggerWindow? window) =>
-        recentSpawns.TryGetValue(zone, out var last) && last.Id == id && SameSpawn(last.At, at, window);
+        ClosedCycle(LastSpawned(zone), at, window) ||
+        recentSpawns.TryGetValue(zone, out var last) && last.Id == id && ClosedCycle(last.At, at, window);
 
-    internal bool ReportSpawn(Zone zone, uint spawnId)
+    internal bool ReportSpawn(Zone zone, uint spawnId, long? presenceAt)
     {
         if (spawnId == 0 || character.Length == 0 || contentId != Services.Player.ContentId || character != Services.Character) return false;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var window = query.Timing(zone).Window;
-        if (IsKnownSpawn(zone, spawnId, now, window)) return false;
+        var timing = query.Timing(zone);
+        var window = SightingWindow(timing.Window, now);
+        if (IsKnownSpawn(zone, spawnId, now, window)) return timing.Ready;
         if (config.PendingSightings.Exists(s => s.Player == character && s.Zone == zone && s.SpawnId == spawnId &&
-            SameSpawn(s.At, now, window))) return window != null;
-        config.PendingSightings.Add(new(Guid.NewGuid().ToString("N"), character, zone, now, spawnId, window));
+            ClosedCycle(s.At, now, window))) return true;
+        presenceAt = LivePresence(presenceAt, now, now, timing.SeenAt);
+        config.PendingSightings.Add(new(Guid.NewGuid().ToString("N"), character, zone, now, spawnId, window)
+            { PresenceAt = presenceAt });
         localAttemptEnds[zone] = now;
         OutboxChanged();
         if (Ready) return true;
         // 舍弃按服务端确认的时间范围结算，本机可能只有本轮的一部分记录。
-        if (local.Sessions.Remove(zone, out var run) && HuntRules.DiscardFor(zone.Territory) == null)
+        if (local.Sessions.Remove(zone, out var run) && presenceAt != null && HuntRules.DiscardFor(zone.Territory) == null)
             PrintLocal(zone, "spawned", run, now);
         offlineFailures.Remove(zone);
         RoundFinished?.Invoke(zone);

@@ -7,10 +7,15 @@ public sealed record CounterRound(long Id, Zone Zone, long Started, long Updated
 {
     private KeyValuePair<string, long>[]? rankedContributors;
     public Dictionary<uint, long>? OwnCounts { get; init; }
+    public Dictionary<string, Dictionary<uint, long>>? KillCountsByPlayer { get; init; }
     internal long AttemptTotal { get; } = Counts.Values.Sum();
     internal long CycleTotal { get; } = (CycleCounts ?? Counts).Values.Sum();
-    internal KeyValuePair<string, long>[] RankedContributors => rankedContributors ??=
-        Contributors?.OrderByDescending(entry => entry.Value).ThenBy(entry => entry.Key, StringComparer.Ordinal).ToArray() ?? [];
+    // 击杀结算只按本轮各怪数量排名，不混入前几轮的贡献。
+    private IEnumerable<KeyValuePair<string, long>> ContributorTotals => KillCountsByPlayer is { } kills
+        ? kills.Select(entry => KeyValuePair.Create(entry.Key, entry.Value.Values.Sum()))
+        : Contributors ?? [];
+    internal KeyValuePair<string, long>[] RankedContributors => rankedContributors ??= ContributorTotals
+        .OrderByDescending(entry => entry.Value).ThenBy(entry => entry.Key, StringComparer.Ordinal).ToArray();
 
     internal long? PersonalCount(string player, uint target)
     {

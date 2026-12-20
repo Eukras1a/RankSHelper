@@ -76,15 +76,31 @@ internal sealed partial class CounterSync
     private void PrintLocal(Zone zone, string outcome, KillCounter.Session run, long now)
     {
         var window = query.Timing(zone).Window;
-        var progress = window?.Probability(now);
-        if (run.CycleTotal == 0)
+        ShowSettlement(new(0, zone, run.Started, run.LastUpdate, now, outcome, character, new(run.Counts),
+            new() { [character] = run.CycleTotal }, window, window?.Probability(now), run.CycleCounts(),
+            run.CycleStarted == 0 ? run.Started : run.CycleStarted, run.Failures + (outcome == "failed" ? 1 : 0))
+            { OwnCounts = run.Counts }, scoped: true);
+    }
+
+    private void ShowSettlement(CounterRound row, bool scoped)
+    {
+        if (row.Ended == null || row.Outcome == null) return;
+        var participated = row.Contributors?.GetValueOrDefault(character) > 0;
+        if (HuntRules.IsKillTerritory(row.Zone.Territory))
         {
-            messages.Brief(new(0, zone, outcome, progress));
+            // 离线或旧服务只有本人分项。跨轮成功时，旧版周期合计不能当作本轮击杀。
+            if (row.KillCountsByPlayer == null && row.OwnCounts is { } own &&
+                (scoped || row.Outcome == "failed" || row.Failures == 0))
+                row = row with { KillCountsByPlayer = new() { [character] = own } };
+            participated = row.KillCountsByPlayer?.GetValueOrDefault(character)?.Values.Any(n => n > 0) == true;
+        }
+        // 消息在途时角色可能已经切图或换线，展示前再检查一次。
+        if (!participated || CounterMonitor.Location(Services.CurrentZone) != row.Zone)
+        {
+            messages.Brief(new(row.Id, row.Zone, row.Outcome, row.Probability));
             return;
         }
-        messages.Detail(new(0, zone, run.Started, run.LastUpdate, now, outcome, character, new(run.Counts),
-            new() { [character] = run.CycleTotal }, window, progress, run.CycleCounts(),
-            run.CycleStarted == 0 ? run.Started : run.CycleStarted, run.Failures + (outcome == "failed" ? 1 : 0)), character);
+        messages.Detail(row);
     }
 
     private void SendFinish(Zone zone, PendingFinish finish)
@@ -108,9 +124,4 @@ internal sealed partial class CounterSync
         }
         local.Sessions[zone] = submitted;
     }
-
-    internal static string OutcomeName(string? outcome) => outcome switch
-    {
-        "spawned" => "触发成功", "failed" => "触发失败", _ => "进行中",
-    };
 }

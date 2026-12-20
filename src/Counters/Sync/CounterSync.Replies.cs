@@ -32,7 +32,7 @@ internal sealed partial class CounterSync
                 messages.Brief(notice);
                 break;
             case "Detail" when reply.Round is { } detail:
-                messages.Detail(detail, character);
+                ShowSettlement(detail, supportsScopedDetails);
                 break;
             case "DiscardAck" when reply.EventId is { } id:
                 if (!sentDiscards.Remove(id)) break;
@@ -83,13 +83,15 @@ internal sealed partial class CounterSync
         var zone = boundary.Zone;
         if (boundaries.TryGetValue(zone, out var seen) && seen.Id >= boundary.Id) return;
         boundaries[zone] = boundary;
+        var spawned = LastSpawned(zone);
         if (boundary.SpawnId is > 0 && boundary.Spawned > 0) RememberSpawn(zone, boundary.SpawnId.Value, boundary.Spawned);
         queuedCounts.Remove(zone);
         Active.Remove(zone);
         sortedActive = null;
         if (offlineFailures.TryGetValue(zone, out var queue))
         {
-            while (queue.TryPeek(out var prior) && prior.At <= boundary.Ended) queue.Dequeue();
+            while (queue.TryPeek(out var prior) && (prior.At <= boundary.Ended ||
+                ClosedCycle(spawned, prior.At, prior.Submitted?.Window))) queue.Dequeue();
             if (queue.Count == 0) offlineFailures.Remove(zone);
         }
         if (pending.TryGetValue(zone, out var finish) && finish.Epoch != boundary.Id)
@@ -99,7 +101,9 @@ internal sealed partial class CounterSync
         }
         if (local.Sessions.TryGetValue(zone, out var run))
         {
-            if (boundary.Outcome == "failed" && HuntRules.DiscardFor(zone.Territory) is { } discard)
+            if (ClosedCycle(spawned, run.Started, run.Window))
+                local.Sessions.Remove(zone);
+            else if (boundary.Outcome == "failed" && HuntRules.DiscardFor(zone.Territory) is { } discard)
             {
                 run.StartDiscardAttempt(discard.Item, boundary.Ended);
                 if (run.Discards.Count == 0) local.Sessions.Remove(zone);
@@ -112,7 +116,8 @@ internal sealed partial class CounterSync
         if (boundary.Outcome == "failed") return;
         var removed = config.PendingDiscards.RemoveAll(ev =>
         {
-            if (ev.Zone != zone || (ev.At > boundary.Ended && (ev.Window == null || ev.Window.Open > boundary.Ended))) return false;
+            if (ev.Zone != zone || (ev.At > boundary.Ended && (ev.Window == null || ev.Window.Open > boundary.Ended)
+                && !ClosedCycle(spawned, ev.At, ev.Window))) return false;
             locallyCounted.Remove(ev.Id);
             sentDiscards.Remove(ev.Id);
             stagedDiscards.Remove(ev.Id);
@@ -120,7 +125,7 @@ internal sealed partial class CounterSync
         });
         removed += config.PendingSightings.RemoveAll(ev =>
         {
-            if (ev.Zone != zone || ev.At > boundary.Ended) return false;
+            if (ev.Zone != zone || (ev.At > boundary.Ended && !ClosedCycle(spawned, ev.At, SightingWindow(ev.Window, ev.At)))) return false;
             if (boundary.SpawnId == null && boundary.Outcome == "spawned" && ev.At == boundary.Ended)
                 RememberSpawn(zone, ev.SpawnId, ev.At);
             sentSightings.Remove(ev.Id);
@@ -147,6 +152,8 @@ internal sealed partial class CounterSync
         ConnectionState = CounterConnectionState.Connected;
         supportsPendingWindow = reply.SupportsPendingWindow;
         supportsDiscardFailure = reply.SupportsDiscardFailure;
+        supportsSilentSightings = reply.SupportsSilentSightings;
+        supportsScopedDetails = reply.SupportsScopedDetails;
         retrySeconds = 5;
         nextOutbox = DateTime.MinValue;
         foreach (var (zone, finish) in pending.Where(entry => entry.Key.World == world).ToArray())

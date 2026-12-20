@@ -36,6 +36,7 @@ internal sealed class Services
             return string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(world) ? "" : $"{name}@{world}";
         }
     }
-    internal static void PrintOutcome(string message, bool success) => Chat.Print(new SeStringBuilder()
-        .AddUiForeground(success ? (ushort)45 : (ushort)17).AddText($"[S怪小助手] {message}").AddUiForegroundOff().Build());
+    internal static void PrintOutcome(string message, bool success, bool prefix = true) => Chat.Print(new SeStringBuilder()
+        .AddUiForeground(success ? (ushort)45 : (ushort)17)
+        .AddText(prefix ? $"[S怪小助手] {message}" : message).AddUiForegroundOff().Build());
 }

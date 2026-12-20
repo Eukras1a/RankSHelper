@@ -18,9 +18,9 @@ internal sealed class CounterSocket : IDisposable
     internal readonly ConcurrentQueue<CounterReply> Incoming = new();
     internal Task<string> Completion { get; }
 
-    internal CounterSocket(Uri endpoint, string token, uint world, string player)
+    internal CounterSocket(Uri endpoint, string token, uint world, string player, Zone? location)
     {
-        Send(new { type = "Watch", world, player, protocol = 2 });
+        Send(new { type = "Watch", world, player, protocol = 2, zone = location });
         Completion = Task.Run(() => Run(endpoint, token));
     }
 

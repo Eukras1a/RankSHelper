@@ -19,7 +19,9 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
     internal string ConnectedCharacter => character;
     private ulong contentId;
     private bool outboxChanged = true, hasDiscards, hasSightings;
-    private bool supportsPendingWindow, supportsDiscardFailure;
+    private bool supportsPendingWindow, supportsDiscardFailure, supportsSilentSightings;
+    private bool supportsScopedDetails;
+    private Zone? sentLocation;
     private DateTime nextIdentityCheck, nextCleanup, nextOutbox, publishAt;
     private (Zone Zone, TriggerWindow? Window) announcedWindow;
     internal Dictionary<Zone, CounterRound> Active { get; } = [];
@@ -44,7 +46,12 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
             nextCleanup = now.AddHours(1);
         }
         config.FlushChanges();
-        if (zone.World == 0 || !LoadCharacter(zone.World, now)) return;
+        if (zone.World == 0)
+        {
+            UpdateLocation(null);
+            return;
+        }
+        if (!LoadCharacter(zone.World, now)) return;
         if (world != zone.World)
         {
             ResetView();
@@ -52,6 +59,8 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         }
         if (socket != null)
             while (socket.Incoming.TryDequeue(out var reply)) Receive(reply);
+        var currentLocation = CounterMonitor.Location(zone);
+        UpdateLocation(currentLocation);
         if (outboxChanged)
         {
             hasDiscards = config.PendingDiscards.Exists(e => e.Player == character);
@@ -60,7 +69,8 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         }
         if (socket == null && now >= retryAt)
         {
-            socket = new(endpoint, token, world, character);
+            socket = new(endpoint, token, world, character, currentLocation);
+            sentLocation = currentLocation;
             ConnectionState = CounterConnectionState.Connecting;
         }
         if (Ready && queuedCounts.Count != 0 && now >= publishAt) FlushCounts();
@@ -82,6 +92,13 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         Disconnect(CounterConnectionState.Disconnected);
         retryAt = now.AddSeconds(retrySeconds * (0.8 + 0.2 * Random.Shared.NextDouble()));
         retrySeconds = Math.Min(60, retrySeconds * 2);
+    }
+
+    private void UpdateLocation(Zone? location)
+    {
+        if (!Ready || !supportsScopedDetails || sentLocation == location) return;
+        socket!.Send(new { type = "Location", zone = location });
+        sentLocation = location;
     }
 
     private bool LoadCharacter(uint currentWorld, DateTime now)
@@ -120,7 +137,9 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         sentFinishes.Clear();
         sentDiscards.Clear();
         stagedDiscards.Clear();
-        supportsPendingWindow = supportsDiscardFailure = false;
+        supportsPendingWindow = supportsDiscardFailure = supportsSilentSightings = false;
+        supportsScopedDetails = false;
+        sentLocation = null;
         sentSightings.Clear();
         announcedWindow = default;
         ConnectionState = state;

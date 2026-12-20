@@ -4,7 +4,7 @@ namespace RankSHelper;
 
 internal sealed record QueryResult(string World, HuntStatus? Status, string? Error);
 internal sealed record QueryKey(Hunt Hunt, uint Instance);
-internal readonly record struct HuntTiming(bool Ready, TriggerWindow? Window, bool Seen = false);
+internal readonly record struct HuntTiming(bool Ready, TriggerWindow? Window, long SeenAt = 0);
 
 internal sealed partial class HuntQuery : IDisposable
 {
@@ -192,7 +192,7 @@ internal sealed partial class HuntQuery : IDisposable
         var task = FetchOne(catalog.WorldName(zone.World), hunt.BearKey, zone.Instance, true, lifetime.Token, forCounter);
         if (!task.IsCompletedSuccessfully) return default;
         var status = task.Result.Status;
-        return new(true, status?.Window, status?.Seen > 0);
+        return new(true, status?.Window, status?.Seen ?? 0);
     }
 
     private void StartPoints(QueryKey key, string world, CancellationToken? automatic = null)

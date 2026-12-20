@@ -41,7 +41,11 @@ public sealed class Plugin : IDalamudPlugin
         discardMenu = new(monitor, config);
         timer = new(config);
         timerWindow = new(config, timer);
-        triggerLog = new(config, counter, sync, timerWindow.ShowOnPresence);
+        triggerLog = new(config, counter, sync, () =>
+        {
+            timerWindow.ShowOnPresence();
+            monitor.OnPresence();
+        });
         main = new(config, catalog, counter, sync, population, query, overlay, discardMenu, timerWindow);
         population.OpenRequested += main.OpenPopulation;
         windows.AddWindow(main);
