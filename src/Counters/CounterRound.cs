@@ -7,6 +7,7 @@ public sealed record CounterRound(long Id, Zone Zone, long Started, long Updated
 {
     private KeyValuePair<string, long>[]? rankedContributors;
     public Dictionary<uint, long>? OwnCounts { get; init; }
+    public long? KillFloor { get; init; }
     public Dictionary<string, Dictionary<uint, long>>? KillCountsByPlayer { get; init; }
     internal long AttemptTotal { get; } = Counts.Values.Sum();
     internal long CycleTotal { get; } = (CycleCounts ?? Counts).Values.Sum();

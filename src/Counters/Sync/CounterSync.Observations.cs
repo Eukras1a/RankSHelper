@@ -70,6 +70,7 @@ internal sealed partial class CounterSync
     {
         var shared = Active.GetValueOrDefault(zone)?.Window;
         var latest = shared != null && (bear == null || shared.Open > bear.Open) ? shared : bear;
+        if (killWindows.TryGetValue(zone, out var known) && known.Open > (latest?.Open ?? 0)) latest = known;
         return latest != null && latest.Open > LastSpawned(zone) ? latest : null;
     }
 
@@ -121,6 +122,7 @@ internal sealed partial class CounterSync
     internal HuntTiming RefreshTiming(Zone zone)
     {
         var timing = query.Timing(zone);
+        if (HuntRules.IsKillTerritory(zone.Territory)) CheckKillTiming(zone, timing);
         if (HuntRules.DiscardFor(zone.Territory) is not { } rule || KnownWindow(zone, timing.Window) is not { } window) return timing;
         if (FirstPendingSighting(zone) is { } sighting && window.Open > sighting.At) return timing;
         if (local.Sessions.TryGetValue(zone, out var own) && own.Window != window) own.Classify(rule.Item, window);

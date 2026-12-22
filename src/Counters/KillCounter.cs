@@ -15,10 +15,12 @@ internal sealed class KillCounter : IDisposable
         internal long LastUpdate { get; set; }
         internal long? Epoch { get; set; }
         internal List<long> Discards { get; } = [];
+        private List<(long At, uint Target)>? kills;
+        private int sentKills;
         internal TriggerWindow? Window { get; private set; }
         internal Dictionary<uint, long> PreviousCounts { get; private init; } = [];
-        internal long CycleStarted { get; private init; }
-        internal int Failures { get; private init; }
+        internal long CycleStarted { get; private set; }
+        internal int Failures { get; private set; }
         private Dictionary<uint, long>? cycleCounts;
         private long? cycleTotal;
         internal long CycleTotal => cycleTotal ??= CycleCounts().Values.Sum();
@@ -28,6 +30,50 @@ internal sealed class KillCounter : IDisposable
             Counts[target] = Counts.GetValueOrDefault(target) + amount;
             cycleCounts = null;
             cycleTotal = null;
+        }
+
+        internal void AddKill(uint target, long at)
+        {
+            (kills ??= []).Add((at, target));
+            AddCount(target, 1);
+            LastUpdate = at;
+        }
+
+        // 熊站计时可能晚于首只击杀到达。跨周期时只把新周期的击杀放进全新的上报来源。
+        internal void MarkSent() => sentKills = kills?.Count ?? 0;
+
+        internal Session? KillsSince(long open, long retainedFrom)
+        {
+            if (Started >= open)
+            {
+                if (CycleStarted > 0 && CycleStarted < open)
+                {
+                    PreviousCounts.Clear();
+                    CycleStarted = Failures = 0;
+                    cycleCounts = null;
+                    cycleTotal = null;
+                }
+                return this;
+            }
+            if (kills == null || LastUpdate < open) return null;
+            Session? current = null;
+            // 同周期校时会保留原来源已经上报的击杀，只有未发送的部分需要换来源。
+            var first = retainedFrom > 0 && Started >= retainedFrom ? sentKills : 0;
+            for (var i = first; i < kills.Count; i++)
+            {
+                var (at, target) = kills[i];
+                if (at < open) continue;
+                current ??= new() { Started = at };
+                current.AddKill(target, at);
+            }
+            return current;
+        }
+
+        internal void Merge(Session next)
+        {
+            if (next.kills != null) (kills ??= []).AddRange(next.kills);
+            foreach (var (target, count) in next.Counts) AddCount(target, count);
+            LastUpdate = next.LastUpdate;
         }
 
         internal Dictionary<uint, long> CycleCounts()
@@ -121,8 +167,13 @@ internal sealed class KillCounter : IDisposable
     {
         if (disposed || !config.CountKills) return;
         if (!Sessions.TryGetValue(zone, out var run)) Sessions[zone] = run = new();
-        run.AddCount(target, 1);
-        run.LastUpdate = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (HuntRules.IsKillTerritory(zone.Territory)) run.AddKill(target, at);
+        else
+        {
+            run.AddCount(target, 1);
+            run.LastUpdate = at;
+        }
         CountChanged?.Invoke(zone, run);
     }
 

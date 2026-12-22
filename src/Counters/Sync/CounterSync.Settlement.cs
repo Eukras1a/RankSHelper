@@ -108,6 +108,11 @@ internal sealed partial class CounterSync
         var discard = HuntRules.DiscardsRequired(zone.Territory) > 0;
         var timing = discard ? new HuntTiming(true, Active[zone].Window) : query.Timing(zone);
         if (!timing.Ready || sentFinishes.Contains(zone)) return;
+        if (HuntRules.IsKillTerritory(zone.Territory))
+        {
+            CheckKillTiming(zone, timing);
+            if (!pending.ContainsKey(zone)) return;
+        }
         if (!discard && finish.Submitted is { Counts.Count: > 0 } submitted) SendCounts(zone, submitted, finish.Epoch);
         socket!.Send(new { type = "Finish", zone, epoch = finish.Epoch, outcome = "failed", finish.At, window = timing.Window });
         sentFinishes.Add(zone);
@@ -117,11 +122,7 @@ internal sealed partial class CounterSync
     {
         sentFinishes.Remove(zone);
         if (!pending.Remove(zone, out var finish) || finish.Submitted is not { } submitted) return;
-        if (local.Sessions.TryGetValue(zone, out var next))
-        {
-            foreach (var (target, count) in next.Counts) submitted.AddCount(target, count);
-            submitted.LastUpdate = next.LastUpdate;
-        }
+        if (local.Sessions.TryGetValue(zone, out var next)) submitted.Merge(next);
         local.Sessions[zone] = submitted;
     }
 }

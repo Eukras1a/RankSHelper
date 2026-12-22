@@ -14,15 +14,25 @@ internal sealed partial class CounterSync
 
     internal void Publish(Zone zone, KillCounter.Session run)
     {
+        if (HuntRules.IsKillTerritory(zone.Territory))
+        {
+            CheckKillTiming(zone, query.Timing(zone));
+            if (local.Sessions.GetValueOrDefault(zone) != run) return;
+        }
         // 成功重置后仍可能收到延迟的击杀日志。先清掉本机记录，避免重连时以新轮次重新发布。
         var spawned = CountCutoff(zone);
         if (spawned > 0 && ClosedCycle(spawned, run.Started,
-            run.Window ?? Active.GetValueOrDefault(zone)?.Window ?? query.Timing(zone).Window))
+            run.Window ?? killWindows.GetValueOrDefault(zone) ?? Active.GetValueOrDefault(zone)?.Window ?? query.Timing(zone).Window))
         {
             queuedCounts.Remove(zone);
             local.Sessions.Remove(zone);
             return;
         }
+        QueueCount(zone, run);
+    }
+
+    private void QueueCount(Zone zone, KillCounter.Session run)
+    {
         if (!Ready || zone.World != world || pending.ContainsKey(zone) || offlineFailures.ContainsKey(zone) ||
             run.Counts.Count == 0 || HuntRules.DiscardFor(zone.Territory) != null) return;
         run.Epoch = Epoch(zone);
@@ -32,24 +42,36 @@ internal sealed partial class CounterSync
 
     private void FlushCounts()
     {
-        foreach (var (zone, run) in queuedCounts) SendCounts(zone, run, Epoch(zone));
-        queuedCounts.Clear();
+        foreach (var zone in queuedCounts.Keys.ToArray()) FlushCount(zone);
+        if (queuedCounts.Count > 0) publishAt = DateTime.UtcNow.AddMilliseconds(400);
     }
 
     private void FlushCount(Zone zone)
     {
+        if (queuedCounts.ContainsKey(zone) && HuntRules.IsKillTerritory(zone.Territory))
+        {
+            var timing = RefreshTiming(zone);
+            if (!timing.Ready) return;
+        }
         if (queuedCounts.Remove(zone, out var run)) SendCounts(zone, run, Epoch(zone));
     }
 
     internal void ClearLocal(Zone zone)
     {
         FlushCount(zone);
+        queuedCounts.Remove(zone);
         if (local.Sessions.Remove(zone) && !Ready && HuntRules.IsKillTerritory(zone.Territory))
             localAttemptEnds[zone] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     }
 
-    private void SendCounts(Zone zone, KillCounter.Session run, long epoch) =>
-        socket!.Send(new { type = "Count", zone, epoch, source = run.Source, started = run.Started, counts = run.Counts, window = query.Timing(zone).Window });
+    private void SendCounts(Zone zone, KillCounter.Session run, long epoch)
+    {
+        var kill = HuntRules.IsKillTerritory(zone.Territory);
+        if (kill && run.Started < KillStart(zone)) return;
+        var window = kill ? killWindows.GetValueOrDefault(zone) : query.Timing(zone).Window;
+        socket!.Send(new { type = "Count", zone, epoch, source = run.Source, started = run.Started, counts = run.Counts, window });
+        if (kill) run.MarkSent();
+    }
 
     internal KillCounter.Session? DisplayedLocal(Zone zone) => pending.TryGetValue(zone, out var finish)
         ? finish.Submitted : local.Sessions.GetValueOrDefault(zone);
@@ -64,9 +86,16 @@ internal sealed partial class CounterSync
         if (zone.World == 0 || zone != Services.CurrentZone || world != zone.World) return ("正在等待当前服务器和分线", 0, 0, []);
         if (!config.CountKills) return ("请在主插件勾选「记录触发计数」", 0, 0, []);
         if (!local.Available) return ("主插件的击杀事件在当前游戏版本不可用", 0, 0, []);
+        return ReadKillProgress(zone);
+    }
+
+    private (string Error, long LastEnd, int Required, Dictionary<uint, long> Counts) ReadKillProgress(Zone zone)
+    {
         if (IsFinishing(zone) || Ready && offlineFailures.ContainsKey(zone)) return ("主插件正在结算本轮计数", 0, 0, []);
         var required = HuntRules.KillsPerTarget(zone.Territory);
         if (required == 0) return ("当前地图没有击杀规则", 0, 0, []);
+        if (checkingKills.ContainsKey(zone) && !Active.ContainsKey(zone)) return ("正在确认当前分线的击杀周期", 0, 0, []);
+        if (KillStart(zone) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return ("当前分线不可触发", 0, 0, []);
         var boundary = Math.Max(localAttemptEnds.GetValueOrDefault(zone), boundaries.GetValueOrDefault(zone)?.Ended ?? 0);
         var shared = Ready ? Active.GetValueOrDefault(zone)?.Counts : null;
         var own = local.Sessions.GetValueOrDefault(zone);

@@ -22,6 +22,7 @@ internal sealed class CounterReply
     public CounterNotice? Notice { get; init; }
     public bool SupportsPendingWindow { get; init; }
     public bool SupportsDiscardFailure { get; init; }
+    public bool SupportsKillWindows { get; init; }
     public bool SupportsSilentSightings { get; init; }
     public bool SupportsScopedDetails { get; init; }
     public bool PendingWindow { get; init; }

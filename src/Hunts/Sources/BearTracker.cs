@@ -79,7 +79,7 @@ internal sealed class BearTracker(BearData data)
             var open = death * 1000 + (row.IsMaint ? hours.MaintDelay : hours.Delay) * 3_600_000;
             var force = open + (row.IsMaint ? hours.MaintWindow : hours.Window) * 3_600_000;
             if (force <= DateTimeOffset.MaxValue.ToUnixTimeMilliseconds())
-                index[(world, key, line)] = new(open, force, 0) { Seen = seen };
+                index[(world, key, line)] = new(open, force, 0) { Seen = seen, DeathAt = (long)Math.Round(death * 1000) };
         }
         return index;
     }

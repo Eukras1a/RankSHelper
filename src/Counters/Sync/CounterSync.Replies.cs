@@ -12,19 +12,14 @@ internal sealed partial class CounterSync
                 break;
             case "Counter" when reply.Round is { } row && row.Zone.World == world:
                 if (reply.Boundary != null) ApplyBoundary(reply.Boundary);
-                Active[row.Zone] = row;
-                sortedActive = null;
+                SetActive(row);
                 if (row.Window != null && HuntRules.DiscardFor(row.Zone.Territory) is { } discard && local.Sessions.TryGetValue(row.Zone, out var own) && own.Window != row.Window)
                     own.Classify(discard.Item, row.Window);
-                CounterUpdated?.Invoke(row.Zone);
+                if (!HuntRules.IsKillTerritory(row.Zone.Territory)) CounterUpdated?.Invoke(row.Zone);
                 break;
             case "Reset" when reply.Boundary is { } boundary:
                 ApplyBoundary(boundary);
-                if (reply.Next is { } next && next.Zone.World == world)
-                {
-                    Active[next.Zone] = next;
-                    sortedActive = null;
-                }
+                if (reply.Next is { } next && next.Zone.World == world) SetActive(next);
                 if (local.Sessions.TryGetValue(boundary.Zone, out var ongoing)) Publish(boundary.Zone, ongoing);
                 RoundFinished?.Invoke(boundary.Zone);
                 break;
@@ -83,6 +78,11 @@ internal sealed partial class CounterSync
         var zone = boundary.Zone;
         if (boundaries.TryGetValue(zone, out var seen) && seen.Id >= boundary.Id) return;
         boundaries[zone] = boundary;
+        checkingKills.Remove(zone);
+        if (boundary.Outcome != "failed" && killWindows.GetValueOrDefault(zone)?.Open <= boundary.Ended)
+            killWindows.Remove(zone);
+        if (boundary.Outcome == "window_changed" && HuntRules.IsKillTerritory(zone.Territory))
+            TrimKills(zone, boundary.Ended + 1);
         var spawned = LastSpawned(zone);
         if (boundary.SpawnId is > 0 && boundary.Spawned > 0) RememberSpawn(zone, boundary.SpawnId.Value, boundary.Spawned);
         queuedCounts.Remove(zone);
@@ -145,17 +145,19 @@ internal sealed partial class CounterSync
         foreach (var boundary in reply.Boundaries)
             if (boundary.Zone.World == world) ApplyBoundary(boundary);
         Active.Clear();
+        checkingKills.Clear();
         sortedActive = null;
         queuedCounts.Clear();
-        foreach (var row in reply.Active)
-            if (row.Zone.World == world) Active[row.Zone] = row;
         ConnectionState = CounterConnectionState.Connected;
+        supportsKillWindows = reply.SupportsKillWindows;
         supportsPendingWindow = reply.SupportsPendingWindow;
         supportsDiscardFailure = reply.SupportsDiscardFailure;
         supportsSilentSightings = reply.SupportsSilentSightings;
         supportsScopedDetails = reply.SupportsScopedDetails;
         retrySeconds = 5;
         nextOutbox = DateTime.MinValue;
+        foreach (var row in reply.Active)
+            if (row.Zone.World == world) SetActive(row);
         foreach (var (zone, finish) in pending.Where(entry => entry.Key.World == world).ToArray())
         {
             sentFinishes.Remove(zone);
@@ -168,6 +170,7 @@ internal sealed partial class CounterSync
             if (BelongsToRound(zone, run)) Publish(zone, run);
             else local.Sessions.Remove(zone);
         }
-        if (Active.ContainsKey(Services.CurrentZone)) CounterUpdated?.Invoke(Services.CurrentZone);
+        var current = Services.CurrentZone;
+        if (Active.ContainsKey(current) && !HuntRules.IsKillTerritory(current.Territory)) CounterUpdated?.Invoke(current);
     }
 }

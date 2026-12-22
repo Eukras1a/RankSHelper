@@ -13,6 +13,7 @@ internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, in
     internal TriggerWindow? Window { get; } = Missing == 0 && ExpectMinTime > 0
         ? new((long)Math.Round(ExpectMinTime), (long)Math.Round(ExpectMaxTime)) : null;
     internal long Seen { get; init; }
+    internal long DeathAt { get; init; }
 
     internal HuntOutlook Outlook(uint huntId, long now, HuntConditions conditions)
     {

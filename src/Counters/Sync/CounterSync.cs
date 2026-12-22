@@ -59,6 +59,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         }
         if (socket != null)
             while (socket.Incoming.TryDequeue(out var reply)) Receive(reply);
+        RefreshKillWindows(now);
         var currentLocation = CounterMonitor.Location(zone);
         UpdateLocation(currentLocation);
         if (outboxChanged)
@@ -139,6 +140,8 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         stagedDiscards.Clear();
         supportsPendingWindow = supportsDiscardFailure = supportsSilentSightings = false;
         supportsScopedDetails = false;
+        supportsKillWindows = false;
+        sentKillWindows.Clear();
         sentLocation = null;
         sentSightings.Clear();
         announcedWindow = default;
@@ -149,6 +152,8 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
     {
         Disconnect(CounterConnectionState.WaitingForLogin, drain: true);
         boundaries.Clear();
+        checkingKills.Clear();
+        nextKillCheck = DateTime.MinValue;
         Active.Clear();
         sortedActive = null;
         retrySeconds = 5;
@@ -163,6 +168,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         offlineFailures.Clear();
         locallyCounted.Clear();
         recentSpawns.Clear();
+        killWindows.Clear();
         outboxChanged = true;
         character = "";
         contentId = 0;
