@@ -147,9 +147,18 @@ internal sealed partial class HuntQuery : IDisposable
             return;
         }
         var outlook = Evaluate(key, status);
-        var notice = $"{location} · {key.Hunt.Name} · {outlook.Message}";
-        if (outlook.Triggerable is { } triggerable) Services.PrintOutcome(notice, triggerable);
-        else Services.Print(notice);
+        if (outlook.Triggerable is { } triggerable)
+        {
+            // 只有首段表示当前状态，后续的「预计可触发」属于预报。
+            var text = outlook.Message;
+            var split = text.IndexOf(" · ", StringComparison.Ordinal);
+            var notice = Services.ChatPrefix()
+                .AddText($"{location} · ").AddUiForeground(key.Hunt.Name, 31).AddText(" · ")
+                .AddUiForeground(split < 0 ? text : text[..split], triggerable ? config.TriggerableColor : config.UntriggerableColor);
+            if (split >= 0) notice.AddText(text[split..]);
+            Services.Chat.Print(notice.Build());
+        }
+        else Services.Print($"{location} · {key.Hunt.Name} · {outlook.Message}");
         if (config.ShowPointsOnZoneChange && HuntRules.RequiresSpawnPoints(key.Hunt.Territory) && outlook.CanAttempt)
             pendingEntryMap = (key, row.World, status);
     }

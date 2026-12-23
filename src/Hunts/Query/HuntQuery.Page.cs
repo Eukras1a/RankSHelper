@@ -22,16 +22,7 @@ internal sealed partial class HuntQuery
             config.QueryOnZoneChange = auto;
             config.Save();
         }
-        if (auto)
-        {
-            ImGui.Spacing();
-            var autoPoints = config.ShowPointsOnZoneChange;
-            if (UiWidgets.ToggleSwitch("##qry_autopoints", "可触发时自动弹出候选点位地图", ref autoPoints, "仅限需要点位且满足当前时间与天气条件的地图"))
-            {
-                config.ShowPointsOnZoneChange = autoPoints;
-                config.Save();
-            }
-        }
+        DrawEntryOptions();
         ImGui.Spacing();
         var fishEyes = config.QueryFishEyes;
         if (UiWidgets.ToggleSwitch("##qry_fish_eyes", "审判鳐时段外按使用鱼眼估算", ref fishEyes, "仅影响查询提示，不会使用技能或修改 Extra 设置"))
@@ -182,6 +173,29 @@ internal sealed partial class HuntQuery
             }
             UiWidgets.EndCard();
             ImGui.Dummy(new Vector2(0f, UiTheme.Px(4f)));
+        }
+    }
+
+    private void DrawEntryOptions()
+    {
+        if (!config.QueryOnZoneChange) return;
+        ImGui.Spacing();
+        var colors = new ChatColorRow("进图配色");
+        var available = colors.Pick("可触发", config.TriggerableColor, Configuration.DefaultTriggerableColor);
+        var unavailable = colors.Pick("不可触发", config.UntriggerableColor, Configuration.DefaultUntriggerableColor);
+        if (available != config.TriggerableColor || unavailable != config.UntriggerableColor)
+        {
+            config.TriggerableColor = available;
+            config.UntriggerableColor = unavailable;
+            config.Save();
+        }
+
+        ImGui.Spacing();
+        var autoPoints = config.ShowPointsOnZoneChange;
+        if (UiWidgets.ToggleSwitch("##qry_autopoints", "可触发时自动弹出候选点位地图", ref autoPoints, "仅限需要点位且满足当前时间与天气条件的地图"))
+        {
+            config.ShowPointsOnZoneChange = autoPoints;
+            config.Save();
         }
     }
 

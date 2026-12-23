@@ -2,8 +2,10 @@ namespace RankSHelper;
 
 public sealed record TriggerWindow(long Open, long Force)
 {
-    internal int Probability(long at) => Force == Open ? (at >= Open ? 100 : 0)
-        : (int)Math.Round(Math.Clamp((double)(at - Open) / (Force - Open), 0, 1) * 100, MidpointRounding.AwayFromZero);
+    internal double ProgressPercent(long at) => Force == Open ? (at >= Open ? 100 : 0)
+        : Math.Clamp((double)(at - Open) / (Force - Open), 0, 1) * 100;
+
+    internal int Probability(long at) => (int)Math.Round(ProgressPercent(at), MidpointRounding.AwayFromZero);
 }
 
 internal sealed record HuntStatus(double ExpectMinTime, double ExpectMaxTime, int Missing)

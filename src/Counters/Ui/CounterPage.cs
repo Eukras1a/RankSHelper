@@ -55,6 +55,8 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
         }
         ImGui.Spacing();
         DrawOverlaySettings();
+        ImGui.Spacing();
+        DrawDetailColors();
         UiWidgets.EndCard();
         ImGui.Spacing();
 
@@ -113,5 +115,18 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
             config.CounterCompact = compact;
             config.Save();
         }
+    }
+
+    private void DrawDetailColors()
+    {
+        var colors = new ChatColorRow("详情配色");
+        var success = colors.Pick("成功正文", config.SpawnedMessageColor, Configuration.DefaultSpawnedMessageColor);
+        var failure = colors.Pick("失败正文", config.FailedMessageColor, Configuration.DefaultFailedMessageColor);
+        var highlight = colors.Pick("高亮", config.HighlightColor, Configuration.DefaultHighlightColor);
+        if (success == config.SpawnedMessageColor && failure == config.FailedMessageColor && highlight == config.HighlightColor) return;
+        config.SpawnedMessageColor = success;
+        config.FailedMessageColor = failure;
+        config.HighlightColor = highlight;
+        config.Save();
     }
 }

@@ -33,7 +33,7 @@ public sealed class Plugin : IDalamudPlugin
         var map = new HuntMapWindow(catalog);
         query = new(config, catalog, map);
         counter = new(config);
-        sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog));
+        sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog, config));
         ipc = new(pi, query.Data, sync);
         population = new(catalog);
         var overlay = new CounterWindow(config, sync, catalog);

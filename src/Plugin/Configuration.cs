@@ -5,6 +5,12 @@ namespace RankSHelper;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
+    internal const ushort DefaultSpawnedMessageColor = 59;
+    internal const ushort DefaultFailedMessageColor = 518;
+    internal const ushort DefaultHighlightColor = 71;
+    internal const ushort DefaultTriggerableColor = 59;
+    internal const ushort DefaultUntriggerableColor = 508;
+
     public int Version { get; set; } = 2;
     public bool CountKills { get; set; } = true;
     public bool EnableDiscard { get; set; } = true;
@@ -13,6 +19,9 @@ public sealed class Configuration : IPluginConfiguration
     public bool CounterNoBackground { get; set; } = true;
     public bool CounterLocked { get; set; }
     public bool CounterCompact { get; set; }
+    public ushort SpawnedMessageColor { get; set; } = DefaultSpawnedMessageColor;
+    public ushort FailedMessageColor { get; set; } = DefaultFailedMessageColor;
+    public ushort HighlightColor { get; set; } = DefaultHighlightColor;
     public bool ShowTimerWindow { get; set; }
     public bool ShowTimerOnPresence { get; set; } = true;
     public bool TimerReminderEnabled { get; set; } = true;
@@ -24,6 +33,8 @@ public sealed class Configuration : IPluginConfiguration
     public List<DiscardObservation> PendingDiscards { get; set; } = [];
     public List<DiscardSighting> PendingSightings { get; set; } = [];
     public bool QueryOnZoneChange { get; set; } = true;
+    public ushort TriggerableColor { get; set; } = DefaultTriggerableColor;
+    public ushort UntriggerableColor { get; set; } = DefaultUntriggerableColor;
     public bool ShowPointsOnZoneChange { get; set; } = true;
     public bool QueryFishEyes { get; set; }
     private bool dirty;
