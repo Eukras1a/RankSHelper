@@ -15,7 +15,7 @@ internal sealed partial class CounterSync
                 SetActive(row);
                 if (row.Window != null && HuntRules.DiscardFor(row.Zone.Territory) is { } discard && local.Sessions.TryGetValue(row.Zone, out var own) && own.Window != row.Window)
                     own.Classify(discard.Item, row.Window);
-                if (!HuntRules.IsKillTerritory(row.Zone.Territory)) CounterUpdated?.Invoke(row.Zone);
+                if (!HuntRules.UsesCountWindow(row.Zone.Territory)) CounterUpdated?.Invoke(row.Zone);
                 break;
             case "Reset" when reply.Boundary is { } boundary:
                 ApplyBoundary(boundary);
@@ -78,11 +78,12 @@ internal sealed partial class CounterSync
         var zone = boundary.Zone;
         if (boundaries.TryGetValue(zone, out var seen) && seen.Id >= boundary.Id) return;
         boundaries[zone] = boundary;
-        checkingKills.Remove(zone);
-        if (boundary.Outcome != "failed" && killWindows.GetValueOrDefault(zone)?.Open <= boundary.Ended)
-            killWindows.Remove(zone);
-        if (boundary.Outcome == "window_changed" && HuntRules.IsKillTerritory(zone.Territory))
-            TrimKills(zone, boundary.Ended + 1);
+        checkingCounts.Remove(zone);
+        if (boundary.Outcome != "failed" && countWindows.TryGetValue(zone, out var priorWindow) &&
+            (priorWindow.Open <= boundary.Ended || PreferTimer(boundary, null, priorWindow) == null))
+            countWindows.Remove(zone);
+        if (boundary.Outcome == "window_changed" && HuntRules.UsesCountWindow(zone.Territory))
+            TrimCounts(zone, boundary.Ended + 1);
         var spawned = LastSpawned(zone);
         if (boundary.SpawnId is > 0 && boundary.Spawned > 0) RememberSpawn(zone, boundary.SpawnId.Value, boundary.Spawned);
         queuedCounts.Remove(zone);
@@ -145,11 +146,12 @@ internal sealed partial class CounterSync
         foreach (var boundary in reply.Boundaries)
             if (boundary.Zone.World == world) ApplyBoundary(boundary);
         Active.Clear();
-        checkingKills.Clear();
+        checkingCounts.Clear();
         sortedActive = null;
         queuedCounts.Clear();
         ConnectionState = CounterConnectionState.Connected;
         supportsKillWindows = reply.SupportsKillWindows;
+        supportsGatherWindows = reply.SupportsGatherWindows;
         supportsPendingWindow = reply.SupportsPendingWindow;
         supportsDiscardFailure = reply.SupportsDiscardFailure;
         supportsSilentSightings = reply.SupportsSilentSightings;
@@ -171,6 +173,6 @@ internal sealed partial class CounterSync
             else local.Sessions.Remove(zone);
         }
         var current = Services.CurrentZone;
-        if (Active.ContainsKey(current) && !HuntRules.IsKillTerritory(current.Territory)) CounterUpdated?.Invoke(current);
+        if (Active.ContainsKey(current) && !HuntRules.UsesCountWindow(current.Territory)) CounterUpdated?.Invoke(current);
     }
 }

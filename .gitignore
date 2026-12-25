@@ -4,7 +4,12 @@
 /publish/
 /server/
 
+# 本地打包命令
+/Publish-Feed.cmd
+/Publish-Feed.ps1
+
 *.md
+!README.md
 
 # Local tests and test results
 test/

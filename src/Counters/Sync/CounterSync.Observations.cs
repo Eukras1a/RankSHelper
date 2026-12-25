@@ -48,7 +48,7 @@ internal sealed partial class CounterSync
     }
 
     private long LastSpawned(Zone zone) => boundaries.GetValueOrDefault(zone) is { } b
-        ? Math.Max(b.Spawned, b.Outcome == "spawned" ? b.Ended : 0) : 0;
+        ? Math.Max(b.Spawned, b.Outcome is "spawned" or "death" ? b.Ended : 0) : 0;
 
     // 离线时本机先收尾，仍须保留目击前的舍弃事件供重连结算。
     private long CountCutoff(Zone zone)
@@ -68,10 +68,29 @@ internal sealed partial class CounterSync
 
     internal TriggerWindow? KnownWindow(Zone zone, TriggerWindow? bear)
     {
-        var shared = Active.GetValueOrDefault(zone)?.Window;
-        var latest = shared != null && (bear == null || shared.Open > bear.Open) ? shared : bear;
-        if (killWindows.TryGetValue(zone, out var known) && known.Open > (latest?.Open ?? 0)) latest = known;
-        return latest != null && latest.Open > LastSpawned(zone) ? latest : null;
+        var shared = checkingCounts.GetValueOrDefault(zone)?.Window ?? Active.GetValueOrDefault(zone)?.Window;
+        var boundary = boundaries.GetValueOrDefault(zone);
+        var latest = PreferTimer(boundary, countWindows.GetValueOrDefault(zone), shared);
+        latest = PreferTimer(boundary, latest, bear);
+        return latest != null && latest.Open > LastSpawned(zone) ? latest : boundary?.DeathWindow;
+    }
+
+    // 维护后的等待时间和可触发时长都缩短至 60%。比较计时依据的时间，
+    // 防止较早返回的普通计时覆盖随后确认的维护计时。
+    private static TriggerWindow? PreferTimer(RoundBoundary? boundary, TriggerWindow? known, TriggerWindow? hint)
+    {
+        if (hint == null) return known;
+        var (early, late) = known == null || hint.Open >= known.Open ? (known, hint) : (hint, known);
+        if (boundary?.DeathWindow is { } normal)
+        {
+            var delay = normal.Open - boundary.Ended;
+            var span = normal.Force - normal.Open;
+            if (hint.Open < boundary.Ended + delay * 3 / 5 - 60_000) return known;
+            if (early != null && Math.Abs(early.Force - early.Open - span * 3 / 5) <= 1000 &&
+                Math.Abs(late.Force - late.Open - span) <= 1000 &&
+                early.Open - delay * 3 / 5 >= Math.Max(boundary.Ended, late.Open - delay) - 60_000) return early;
+        }
+        return late;
     }
 
     private DiscardSighting? FirstPendingSighting(Zone zone)
@@ -122,11 +141,11 @@ internal sealed partial class CounterSync
     internal HuntTiming RefreshTiming(Zone zone)
     {
         var timing = query.Timing(zone);
-        if (HuntRules.IsKillTerritory(zone.Territory)) CheckKillTiming(zone, timing);
+        if (HuntRules.UsesCountWindow(zone.Territory)) CheckCountTiming(zone, timing);
         if (HuntRules.DiscardFor(zone.Territory) is not { } rule || KnownWindow(zone, timing.Window) is not { } window) return timing;
         if (FirstPendingSighting(zone) is { } sighting && window.Open > sighting.At) return timing;
         if (local.Sessions.TryGetValue(zone, out var own) && own.Window != window) own.Classify(rule.Item, window);
-        if (Ready && announcedWindow != (zone, window))
+        if (Ready && announcedWindow != (zone, window) && (timing.Window == window || window != boundaries.GetValueOrDefault(zone)?.DeathWindow))
         {
             socket!.Send(new { type = "Window", zone, window });
             announcedWindow = (zone, window);
@@ -179,7 +198,7 @@ internal sealed partial class CounterSync
     private static TriggerWindow? SightingWindow(TriggerWindow? window, long at) => window?.Open <= at ? window : null;
 
     private bool IsKnownSpawn(Zone zone, uint id, long at, TriggerWindow? window) =>
-        ClosedCycle(LastSpawned(zone), at, window) ||
+        ClosedCycle(LastSpawned(zone), at, window ?? KnownWindow(zone, null)) ||
         recentSpawns.TryGetValue(zone, out var last) && last.Id == id && ClosedCycle(last.At, at, window);
 
     internal bool ReportSpawn(Zone zone, uint spawnId, long? presenceAt)

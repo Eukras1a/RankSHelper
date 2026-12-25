@@ -14,15 +14,15 @@ internal sealed partial class CounterSync
 
     internal void Publish(Zone zone, KillCounter.Session run)
     {
-        if (HuntRules.IsKillTerritory(zone.Territory))
+        if (HuntRules.UsesCountWindow(zone.Territory))
         {
-            CheckKillTiming(zone, query.Timing(zone));
+            CheckCountTiming(zone, query.Timing(zone));
             if (local.Sessions.GetValueOrDefault(zone) != run) return;
         }
-        // 成功重置后仍可能收到延迟的击杀日志。先清掉本机记录，避免重连时以新轮次重新发布。
+        // 成功重置后仍可能收到延迟的日志。先清掉本机记录，避免重连时以新轮次重新发布。
         var spawned = CountCutoff(zone);
         if (spawned > 0 && ClosedCycle(spawned, run.Started,
-            run.Window ?? killWindows.GetValueOrDefault(zone) ?? Active.GetValueOrDefault(zone)?.Window ?? query.Timing(zone).Window))
+            run.Window ?? KnownWindow(zone, null) ?? query.Timing(zone).Window))
         {
             queuedCounts.Remove(zone);
             local.Sessions.Remove(zone);
@@ -48,11 +48,7 @@ internal sealed partial class CounterSync
 
     private void FlushCount(Zone zone)
     {
-        if (queuedCounts.ContainsKey(zone) && HuntRules.IsKillTerritory(zone.Territory))
-        {
-            var timing = RefreshTiming(zone);
-            if (!timing.Ready) return;
-        }
+        if (!queuedCounts.ContainsKey(zone) || !RefreshTiming(zone).Ready) return;
         if (queuedCounts.Remove(zone, out var run)) SendCounts(zone, run, Epoch(zone));
     }
 
@@ -66,11 +62,10 @@ internal sealed partial class CounterSync
 
     private void SendCounts(Zone zone, KillCounter.Session run, long epoch)
     {
-        var kill = HuntRules.IsKillTerritory(zone.Territory);
-        if (kill && run.Started < KillStart(zone)) return;
-        var window = kill ? killWindows.GetValueOrDefault(zone) : query.Timing(zone).Window;
+        if (run.Started < CountStart(zone)) return;
+        var window = KnownWindow(zone, null);
         socket!.Send(new { type = "Count", zone, epoch, source = run.Source, started = run.Started, counts = run.Counts, window });
-        if (kill) run.MarkSent();
+        run.MarkSent();
     }
 
     internal KillCounter.Session? DisplayedLocal(Zone zone) => pending.TryGetValue(zone, out var finish)
@@ -94,8 +89,8 @@ internal sealed partial class CounterSync
         if (IsFinishing(zone) || Ready && offlineFailures.ContainsKey(zone)) return ("主插件正在结算本轮计数", 0, 0, []);
         var required = HuntRules.KillsPerTarget(zone.Territory);
         if (required == 0) return ("当前地图没有击杀规则", 0, 0, []);
-        if (checkingKills.ContainsKey(zone) && !Active.ContainsKey(zone)) return ("正在确认当前分线的击杀周期", 0, 0, []);
-        if (KillStart(zone) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return ("当前分线不可触发", 0, 0, []);
+        if (checkingCounts.ContainsKey(zone) && !Active.ContainsKey(zone)) return ("正在确认当前分线的击杀周期", 0, 0, []);
+        if (CountStart(zone) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return ("当前分线不可触发", 0, 0, []);
         var boundary = Math.Max(localAttemptEnds.GetValueOrDefault(zone), boundaries.GetValueOrDefault(zone)?.Ended ?? 0);
         var shared = Ready ? Active.GetValueOrDefault(zone)?.Counts : null;
         var own = local.Sessions.GetValueOrDefault(zone);

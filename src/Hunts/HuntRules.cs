@@ -35,9 +35,10 @@ internal static class HuntRules
     internal static int KillsPerTarget(uint territory) => Rules.GetValueOrDefault(territory)?.KillsPerTarget ?? 0;
     internal static bool IsKillTerritory(uint territory) => KillsPerTarget(territory) > 0;
     internal static int GathersRequired(uint territory) => Rules.GetValueOrDefault(territory)?.GathersRequired ?? 0;
+    internal static bool UsesCountWindow(uint territory) => IsKillTerritory(territory) || GathersRequired(territory) > 0;
     internal static int DiscardsRequired(uint territory) => Rules.GetValueOrDefault(territory)?.DiscardsRequired ?? 0;
     internal static bool CanReportFailure(uint territory) =>
-        IsKillTerritory(territory) || GathersRequired(territory) > 0 || DiscardsRequired(territory) > 0;
+        UsesCountWindow(territory) || DiscardsRequired(territory) > 0;
 
     internal static DiscardRule? DiscardFor(uint territory) =>
         Rules.GetValueOrDefault(territory) is { DiscardSize: > 0 } rule ? new(rule.Targets[0], rule.DiscardSize) : null;

@@ -23,6 +23,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly TimerWindow timerWindow;
     private readonly MainWindow main;
     private readonly CounterMonitor monitor;
+    private readonly EventWaitHandle? counterOwner;
 
     public Plugin(IDalamudPluginInterface pi)
     {
@@ -32,6 +33,7 @@ public sealed class Plugin : IDalamudPlugin
         var catalog = new HuntCatalog();
         var map = new HuntMapWindow(catalog);
         query = new(config, catalog, map);
+        counterOwner = CounterOwner.Register();
         counter = new(config);
         sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog, config));
         ipc = new(pi, query.Data, sync);
@@ -118,6 +120,7 @@ public sealed class Plugin : IDalamudPlugin
         population.Dispose();
         sync.Dispose();
         counter.Dispose();
+        counterOwner?.Dispose();
         query.Dispose();
         windows.RemoveAllWindows();
     }

@@ -32,6 +32,7 @@ internal sealed partial class CounterSync
         }
         else
         {
+            if (CountStart(zone) > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) return "当前分线不可触发。";
             if (!HasRun(zone)) return "当前分线暂无进行中的计数。";
             var counts = Ready ? Active.GetValueOrDefault(zone)?.Counts : local.Sessions.GetValueOrDefault(zone)?.Counts;
             if (counts == null) return "等待计数服务确认本轮数量。";
@@ -108,9 +109,9 @@ internal sealed partial class CounterSync
         var discard = HuntRules.DiscardsRequired(zone.Territory) > 0;
         var timing = discard ? new HuntTiming(true, Active[zone].Window) : query.Timing(zone);
         if (!timing.Ready || sentFinishes.Contains(zone)) return;
-        if (HuntRules.IsKillTerritory(zone.Territory))
+        if (!discard)
         {
-            CheckKillTiming(zone, timing);
+            CheckCountTiming(zone, timing);
             if (!pending.ContainsKey(zone)) return;
         }
         if (!discard && finish.Submitted is { Counts.Count: > 0 } submitted) SendCounts(zone, submitted, finish.Epoch);

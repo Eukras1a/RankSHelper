@@ -19,8 +19,13 @@ internal sealed class CounterSocket : IDisposable
     internal Task<string> Completion { get; }
 
     internal CounterSocket(Uri endpoint, string token, uint world, string player, Zone? location)
+        : this(endpoint, token, world, player, location, act: false) { }
+
+    internal CounterSocket(Uri endpoint, string token, uint world, string player, Zone? location, bool act,
+        string? device = null, bool observer = false)
     {
-        Send(new { type = "Watch", world, player, protocol = 2, zone = location });
+        if (act) Send(new { type = "Watch", world, player, protocol = 2, zone = location, client = "act", device, observer });
+        else Send(new { type = "Watch", world, player, protocol = 2, zone = location });
         Completion = Task.Run(() => Run(endpoint, token));
     }
 
