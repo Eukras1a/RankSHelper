@@ -25,24 +25,71 @@ internal sealed partial class CounterSync
     {
         // 只有目击、没有击杀时间的记录也足以停止舍弃，保留计数流程自己的补查逻辑。
         var timing = query.Timing(zone, forCounter: false);
-        if (!timing.Ready) return "正在确认当前分线的触发状态，请稍后再试。";
-        if (timing.SeenAt > 0) return "熊站已记录当前分线的 S 怪目击，已取消舍弃。";
-        if (KnownWindow(zone, timing.Window) is not { } window) return "暂时无法确认最早可触发时间，已取消舍弃。";
-        if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() < window.Open) return "当前分线不可触发，已取消舍弃。";
-        if (recentSpawns.GetValueOrDefault(zone).At >= window.Open ||
-            config.PendingSightings.Exists(s => s.Zone == zone && s.At >= window.Open && s.Player == character))
-            return "当前分线已目击 S 怪，已取消舍弃。";
+        if (timing.SeenAt > 0) return "已记录当前分线的 S 怪触发，已取消舍弃。";
+        var window = KnownWindow(zone, timing.Window);
+        // 允许提前舍弃，成功回执由 RecordDiscard 分流。拆分期间仍须检查本次死亡后的新目击。
+        if (DiscardSeen(zone, timing, window))
+            return "当前分线已触发 S 怪，已取消舍弃。";
         return null;
     }
 
-    internal void RecordDiscard(Zone zone)
+    private bool DiscardSeen(Zone zone, HuntTiming timing, TriggerWindow? window)
     {
-        var player = Services.Character;
-        if (player.Length == 0 || !config.CountKills || HuntRules.DiscardFor(zone.Territory) == null) return;
+        if (window != null)
+            return SeenSince(zone, timing.DeathAt > 0 && timing.Window == window ? timing.DeathAt : window.Open);
+        // 缺少周期起点时，沿用未知计时的一天目击保护。
+        var since = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds() + 1;
+        return LastSpawned(zone) >= since || SeenSince(zone, since) || (Field.Zone == zone && Field.LastSeenAt >= since);
+    }
+
+    // 只用熊站确认的死亡计时。推算的最早可触发时间仍用于正常计数保护。
+    private void SendEarlyAction(Zone zone, long at, string kind, uint target, int quantity, HuntTiming timing)
+    {
+        if (!supportsEarlyActions || !CanSync(zone) || !timing.Ready || sentLocation != zone ||
+            CounterMonitor.Location(Services.CurrentZone) != zone || Services.Player.ContentId != contentId ||
+            (Field.Zone == zone && Field.LastSeenAt >= timing.DeathAt) ||
+            timing.Window != KnownWindow(zone, timing.Window) || SeenSince(zone, timing.DeathAt)) return;
+        if (EarlyAction.Create(zone, at, kind, target, quantity, timing.DeathAt, timing.Window, timing.SeenAt) is { } action)
+            socket!.Send(action);
+    }
+
+    internal void RecordCraft(Zone zone, uint item)
+    {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var timing = query.Timing(zone);
+        if (KnownWindow(zone, timing.Window) is { } window && now < window.Open)
+        {
+            // 一次成功制作产出三份，完整与简略日志已在 AcceptCraft 中合并。
+            SendEarlyAction(zone, now, "craft", item, 3, timing);
+            return;
+        }
+        local.Record(zone, item);
+    }
+
+    internal void RecordDiscard(Zone zone, int quantity, bool fromMenu)
+    {
+        if (HuntRules.DiscardFor(zone.Territory) is not { } rule) return;
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var timing = query.Timing(zone, forCounter: !fromMenu);
         var window = KnownWindow(zone, timing.Window);
-        if ((window != null && now < window.Open) || ClosedCycle(CountCutoff(zone), now, window ?? timing.Window)) return;
+        if (fromMenu && (timing.SeenAt > 0 || DiscardSeen(zone, timing, window))) return;
+        if (fromMenu && (window == null || !timing.Ready && now < window.Open))
+        {
+            if (quantity != rule.StackSize || CounterMonitor.Location(Services.CurrentZone) != zone) return;
+            if (supportsUntimedDiscards && CanSync(zone) && sentLocation == zone && Services.Player.ContentId == contentId)
+                socket!.Send(new { type = "EarlyAction", timingUnknown = true, eventId = Guid.NewGuid().ToString("N"),
+                    zone, at = now, kind = "discard", target = rule.Item, quantity });
+            else if (CounterNotice.Early(zone) is { } notice)
+                messages.Brief(notice);
+            return;
+        }
+        if (window != null && now < window.Open)
+        {
+            SendEarlyAction(zone, now, "discard", rule.Item, quantity, timing);
+            return;
+        }
+        var player = Services.Character;
+        if (player.Length == 0 || ClosedCycle(CountCutoff(zone), now, window ?? timing.Window)) return;
         config.PendingDiscards.Add(new(Guid.NewGuid().ToString("N"), player, zone, now, window));
         OutboxChanged();
     }
@@ -54,7 +101,7 @@ internal sealed partial class CounterSync
     private long CountCutoff(Zone zone)
     {
         var spawned = LastSpawned(zone);
-        if (!Ready)
+        if (!CanSync(zone))
             foreach (var ev in config.PendingSightings)
                 if (ev.Zone == zone && ev.Player == character) spawned = Math.Max(spawned, ev.At);
         return spawned;
@@ -132,7 +179,7 @@ internal sealed partial class CounterSync
 
     private void CountDiscard(DiscardObservation ev, TriggerWindow known)
     {
-        if (ev.Zone.World == world && config.CountKills && ev.At >= known.Open &&
+        if (ev.Zone.World == world && ev.At >= known.Open &&
             (!boundaries.TryGetValue(ev.Zone, out var boundary) || (ev.At > boundary.Ended && known.Open > LastSpawned(ev.Zone))) &&
             locallyCounted.Add(ev.Id))
             local.RecordDiscard(ev.Zone, ev.At, known);
@@ -140,6 +187,7 @@ internal sealed partial class CounterSync
 
     internal HuntTiming RefreshTiming(Zone zone)
     {
+        if (HuntRules.MinionsRequired(zone.Territory) > 0) return query.Timing(zone, forCounter: false);
         var timing = query.Timing(zone);
         if (HuntRules.UsesCountWindow(zone.Territory)) CheckCountTiming(zone, timing);
         if (HuntRules.DiscardFor(zone.Territory) is not { } rule || KnownWindow(zone, timing.Window) is not { } window) return timing;
@@ -160,6 +208,8 @@ internal sealed partial class CounterSync
         {
             var ev = config.PendingSightings[i];
             if (ev.Player != character || sentSightings.Contains(ev.Id)) continue;
+            if (!SupportsCraftCounts && HuntRules.IsCraftTerritory(ev.Zone.Territory) ||
+                !supportsMinionFailure && HuntRules.MinionsRequired(ev.Zone.Territory) > 0) continue;
             var timing = ev.Window != null ? new HuntTiming(true, ev.Window) : query.Timing(ev.Zone);
             if (!timing.Ready) continue;
             var window = SightingWindow(timing.Window, ev.At);
@@ -203,6 +253,7 @@ internal sealed partial class CounterSync
 
     internal bool ReportSpawn(Zone zone, uint spawnId, long? presenceAt)
     {
+        if (!supportsMinionFailure && HuntRules.MinionsRequired(zone.Territory) > 0) return false;
         if (spawnId == 0 || character.Length == 0 || contentId != Services.Player.ContentId || character != Services.Character) return false;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var timing = query.Timing(zone);
@@ -210,12 +261,12 @@ internal sealed partial class CounterSync
         if (IsKnownSpawn(zone, spawnId, now, window)) return timing.Ready;
         if (config.PendingSightings.Exists(s => s.Player == character && s.Zone == zone && s.SpawnId == spawnId &&
             ClosedCycle(s.At, now, window))) return true;
-        presenceAt = LivePresence(presenceAt, now, now, timing.SeenAt);
+        presenceAt = HuntRules.IsCraftTerritory(zone.Territory) ? null : LivePresence(presenceAt, now, now, timing.SeenAt);
         config.PendingSightings.Add(new(Guid.NewGuid().ToString("N"), character, zone, now, spawnId, window)
             { PresenceAt = presenceAt });
         localAttemptEnds[zone] = now;
         OutboxChanged();
-        if (Ready) return true;
+        if (CanSync(zone)) return true;
         // 舍弃按服务端确认的时间范围结算，本机可能只有本轮的一部分记录。
         if (local.Sessions.Remove(zone, out var run) && presenceAt != null && HuntRules.DiscardFor(zone.Territory) == null)
             PrintLocal(zone, "spawned", run, now);

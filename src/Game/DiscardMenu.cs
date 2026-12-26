@@ -24,6 +24,7 @@ internal sealed class DiscardMenu : IDisposable
     private readonly Configuration config;
     private Dictionary<uint, string>? eligibleItems;
     private readonly Dictionary<Slot, Stack> current = [];
+    private readonly List<Request> awaitingLog = [];
     private Request? pending;
     private int menuVersion;
 
@@ -107,8 +108,14 @@ internal sealed class DiscardMenu : IDisposable
 
     internal unsafe void Update(Zone zone)
     {
-        if (pending is not { } request) return;
         var now = Environment.TickCount64;
+        for (var i = awaitingLog.Count - 1; i >= 0; i--)
+        {
+            var submitted = awaitingLog[i];
+            if (now >= submitted.Deadline || zone != submitted.Zone || Services.Player.ContentId != submitted.Character)
+                awaitingLog.RemoveAt(i);
+        }
+        if (pending is not { } request) return;
         if (now >= request.Deadline) { Stop("等待背包更新超时，请检查背包，未重试。"); return; }
         if (zone != request.Zone || request.Character == 0 || Services.Player.ContentId != request.Character || !CanAct)
         { Stop("角色、地图、分线或操作状态已变化，已停止，请检查背包。"); return; }
@@ -126,8 +133,8 @@ internal sealed class DiscardMenu : IDisposable
         {
             // 只等待游戏回执，计数统一由 TriggerLog 处理。
             if (!current.TryGetValue(sent, out var after) || (after != default && after != request.Group))
-                Stop("舍弃后格位发生其他变化，请检查背包。");
-            else if (after == default) Cancel();
+                Stop("舍弃后物品格发生其他变化，请检查背包。");
+            else if (after == default) EndRequest();
             return;
         }
 
@@ -137,21 +144,38 @@ internal sealed class DiscardMenu : IDisposable
             if (!TryFindSplit(request, before, out target)) return;
         }
         else if (current.GetValueOrDefault(target) != request.Original)
-        { Stop("右键选中的物品、品质或数量已变化，已取消舍弃。"); return; }
+        { Stop("选中的物品、品质或数量已变化，已取消舍弃。"); return; }
 
         if (monitor.DiscardUnavailable(zone) is { } reason) { Stop(reason); return; }
         request.Deadline = now + TimeoutMs;
         if (request.BeforeSplit == null && request.Original.Quantity > request.Amount)
         {
-            if (!current.ContainsValue(default)) { Stop("普通背包没有空格，无法拆分。"); return; }
+            if (!current.ContainsValue(default)) { Stop("背包没有空位，无法拆分。"); return; }
             request.BeforeSplit = new(current);
             if (inventory->SplitItem(target.Bag, target.Index, request.Amount) != 0)
                 Stop("游戏未接受拆分操作，已取消舍弃。");
             return;
         }
         request.DiscardSent = target;
+        request.BeforeSplit = null;
         if (inventory->DiscardItem(target.Bag, target.Index) != 0)
             Stop("游戏未接受舍弃操作，请检查背包。");
+        else awaitingLog.Add(request);
+    }
+
+    // 格位清空和 720 日志可能跨帧到达。只有本体提交的一组可使用计时未知时的简讯。
+    internal bool TakeReceipt(Zone zone, uint item, int quantity)
+    {
+        for (var i = 0; i < awaitingLog.Count; i++)
+        {
+            var request = awaitingLog[i];
+            if (request.Zone != zone || request.Character != Services.Player.ContentId ||
+                request.Original.Item != item || request.Amount != quantity ||
+                Environment.TickCount64 >= request.Deadline) continue;
+            awaitingLog.RemoveAt(i);
+            return true;
+        }
+        return false;
     }
 
     private unsafe bool ReadBags(InventoryManager* inventory)
@@ -200,14 +224,20 @@ internal sealed class DiscardMenu : IDisposable
 
     private void Stop(string message)
     {
-        Cancel();
+        EndRequest();
         Services.Print(message);
+    }
+
+    private void EndRequest()
+    {
+        menuVersion++;
+        pending = null;
     }
 
     internal void Cancel()
     {
-        menuVersion++;
-        pending = null;
+        EndRequest();
+        awaitingLog.Clear();
     }
 
     public void Dispose()

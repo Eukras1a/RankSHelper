@@ -1,6 +1,5 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using RankSHelper.Ui;
@@ -14,15 +13,18 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
     private IDisposable? themeScope;
     private Zone timingZone;
     private HuntTiming timing;
-    private bool wasInWindow;
+    private bool wasAvailable;
 
-    public override bool DrawConditions() => InWindow(Services.CurrentZone, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) &&
-        !Services.Condition[ConditionFlag.BetweenAreas] && !Services.Condition[ConditionFlag.BetweenAreas51];
+    public override bool DrawConditions()
+    {
+        var zone = Services.CurrentZone;
+        if (zone.World == 0 || zone != timingZone || CounterMonitor.Loading) return false;
+        if (HuntRules.MinionsRequired(zone.Territory) > 0) return true;
+        return timing.Ready && sync.HasProgress(zone) && sync.KnownWindow(zone, timing.Window) is { } window &&
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() >= window.Open;
+    }
 
-    private bool InWindow(Zone zone, long now) => zone.World != 0 && zone == timingZone && timing.Ready &&
-        sync.KnownWindow(zone, timing.Window) is { } window && now >= window.Open;
-
-    internal void UpdateAvailability(Zone zone, HuntTiming latest, bool needsCounter)
+    internal void UpdateAvailability(Zone zone, HuntTiming latest)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var moved = zone != timingZone;
@@ -30,9 +32,16 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         if (moved || (latest.Ready && (latest.Window != null || timing.Window == null || now >= timing.Window.Open)))
             timing = latest;
         timingZone = zone;
-        var inWindow = InWindow(zone, now);
-        if (!inWindow || moved || !wasInWindow) IsOpen = inWindow && needsCounter;
-        wasInWindow = inWindow;
+        if (moved) wasAvailable = false;
+        RefreshVisibility();
+    }
+
+    internal void RefreshVisibility()
+    {
+        var available = DrawConditions();
+        // 手动隐藏后，后续计数更新不反复弹出。换线或下一轮有进度时再显示。
+        if (!available || !wasAvailable) IsOpen = available;
+        wasAvailable = available;
     }
 
     public override void PreDraw()
@@ -53,22 +62,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
     {
         var zone = Services.CurrentZone;
         DrawHudHeader(zone);
-
-        var own = sync.DisplayedLocal(zone);
-        if (sync.Ready && sync.Active.TryGetValue(zone, out var shared))
-        {
-            DrawHudMeta(shared.Started, shared.Failures, shared.CycleTotal, waitingSync: false);
-            Widgets.DrawTargetProgressList(zone, shared.Counts, shared, showBars: false);
-        }
-        else if (own != null && (own.Counts.Count > 0 || own.Failures > 0))
-        {
-            DrawHudMeta(own.Started, own.Failures, own.CycleTotal, waitingSync: sync.Ready);
-            Widgets.DrawTargetProgressList(zone, own.Counts, showBars: false);
-        }
-        else
-        {
-            ImGui.TextColored(UiTheme.TextSecondary, "当前地图暂无计数");
-        }
+        Widgets.DrawCurrent(zone, hud: true);
     }
 
     private void DrawHudHeader(Zone zone)
@@ -105,7 +99,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
                     ButtonVariant.DangerOutline, buttonSize, disabled: reason != null, labelColor: UiTheme.Danger))
                 sync.ReportFailure();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(reason ?? "报告本线本轮失败，本周期继续累计");
+                ImGui.SetTooltip(reason ?? CounterWidgets.ReportHint(zone));
             ImGui.SameLine();
         }
 
@@ -119,18 +113,6 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         {
             config.CounterLocked = !config.CounterLocked;
             config.Save();
-        }
-    }
-
-    private static void DrawHudMeta(long started, int failures, long cycleTotal, bool waitingSync)
-    {
-        var meta = $"开始于 {UiWidgets.FormatTime(started)}";
-        if (waitingSync) meta += " · 等待同步";
-        ImGui.TextColored(UiTheme.TextSecondary, meta);
-        if (failures > 0)
-        {
-            ImGui.SameLine();
-            ImGui.TextColored(UiTheme.Danger, $"已寄 {failures} · 累计 {cycleTotal}");
         }
     }
 }

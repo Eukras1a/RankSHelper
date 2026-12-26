@@ -12,13 +12,13 @@ public sealed class Configuration : IPluginConfiguration
     internal const ushort DefaultUntriggerableColor = 508;
 
     public int Version { get; set; } = 2;
-    public bool CountKills { get; set; } = true;
     public bool EnableDiscard { get; set; } = true;
     public HashSet<uint> DiscardItems { get; set; } = [];
     public bool CounterNoTitle { get; set; } = true;
     public bool CounterNoBackground { get; set; } = true;
     public bool CounterLocked { get; set; }
     public bool CounterCompact { get; set; }
+    public bool AutoCopyDetails { get; set; } = true;
     public ushort SpawnedMessageColor { get; set; } = DefaultSpawnedMessageColor;
     public ushort FailedMessageColor { get; set; } = DefaultFailedMessageColor;
     public ushort HighlightColor { get; set; } = DefaultHighlightColor;

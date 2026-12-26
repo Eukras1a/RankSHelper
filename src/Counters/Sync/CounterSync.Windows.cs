@@ -41,7 +41,8 @@ internal sealed partial class CounterSync
 
     private void CheckCountTiming(Zone zone, HuntTiming timing)
     {
-        var supported = HuntRules.IsKillTerritory(zone.Territory) ? supportsKillWindows : supportsGatherWindows;
+        var supported = HuntRules.IsCraftTerritory(zone.Territory) ? SupportsCraftCounts :
+            HuntRules.IsKillTerritory(zone.Territory) ? supportsKillWindows : supportsGatherWindows;
         var row = checkingCounts.GetValueOrDefault(zone) ?? Active.GetValueOrDefault(zone);
         var previous = countWindows.GetValueOrDefault(zone);
         var window = KnownWindow(zone, timing.Window);

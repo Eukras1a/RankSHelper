@@ -19,11 +19,12 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
     internal string ConnectedCharacter => character;
     private ulong contentId;
     private bool outboxChanged = true, hasDiscards, hasSightings;
-    private bool supportsPendingWindow, supportsDiscardFailure, supportsSilentSightings;
-    private bool supportsScopedDetails;
+    private bool supportsPendingWindow, supportsDiscardFailure, supportsMinionFailure, supportsSilentSightings;
+    private bool supportsScopedDetails, supportsEarlyActions, supportsUntimedDiscards;
     private Zone? sentLocation;
     private DateTime nextIdentityCheck, nextCleanup, nextOutbox, publishAt;
     private (Zone Zone, TriggerWindow? Window) announcedWindow;
+    internal FieldCounters Field { get; } = new();
     internal Dictionary<Zone, CounterRound> Active { get; } = [];
     private CounterRound[]? sortedActive;
     internal CounterRound[] SortedActive => sortedActive ??= Active.Values.OrderBy(r => r.Zone.Territory).ThenBy(r => r.Zone.Instance).ToArray();
@@ -34,6 +35,9 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
     private DateTime nextFailureReport;
     internal CounterConnectionState ConnectionState { get; private set; } = CounterConnectionState.WaitingForLogin;
     internal bool Ready => ConnectionState == CounterConnectionState.Connected;
+    internal bool SupportsCraftCounts { get; private set; }
+    internal bool CanSync(Zone zone) => Ready && zone.World == world &&
+        (SupportsCraftCounts || !HuntRules.IsCraftTerritory(zone.Territory));
     internal event Action<Zone>? CounterUpdated;
     internal event Action<Zone>? RoundFinished;
 
@@ -138,9 +142,10 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         sentFinishes.Clear();
         sentDiscards.Clear();
         stagedDiscards.Clear();
-        supportsPendingWindow = supportsDiscardFailure = supportsSilentSightings = false;
-        supportsScopedDetails = false;
+        supportsPendingWindow = supportsDiscardFailure = supportsMinionFailure = supportsSilentSightings = false;
+        supportsScopedDetails = supportsEarlyActions = supportsUntimedDiscards = false;
         supportsKillWindows = supportsGatherWindows = false;
+        SupportsCraftCounts = false;
         sentCountWindows.Clear();
         sentLocation = null;
         sentSightings.Clear();
@@ -162,6 +167,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
 
     internal void Logout()
     {
+        Field.Visit(default);
         ResetView();
         localAttemptEnds.Clear();
         pending.Clear();

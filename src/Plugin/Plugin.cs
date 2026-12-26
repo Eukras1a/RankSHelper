@@ -1,3 +1,4 @@
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
@@ -34,8 +35,8 @@ public sealed class Plugin : IDalamudPlugin
         var map = new HuntMapWindow(catalog);
         query = new(config, catalog, map);
         counterOwner = CounterOwner.Register();
-        counter = new(config);
-        sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog, config));
+        counter = new();
+        sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog, config, CopyDetail));
         ipc = new(pi, query.Data, sync);
         population = new(catalog);
         var overlay = new CounterWindow(config, sync, catalog);
@@ -43,7 +44,7 @@ public sealed class Plugin : IDalamudPlugin
         discardMenu = new(monitor, config);
         timer = new(config);
         timerWindow = new(config, timer);
-        triggerLog = new(config, counter, sync, () =>
+        triggerLog = new(counter, sync, discardMenu, () =>
         {
             timerWindow.ShowOnPresence();
             monitor.OnPresence();
@@ -55,10 +56,10 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(timerWindow);
         windows.AddWindow(map);
         counter.CountChanged += monitor.OnCount;
-        sync.CounterUpdated += monitor.ShowCounter;
-        sync.RoundFinished += monitor.OnFinished;
+        sync.CounterUpdated += monitor.RefreshCounter;
+        sync.RoundFinished += monitor.RefreshCounter;
         Register("/shelper", _ => main.ToggleMain(), "打开、还原或关闭「S怪小助手」");
-        Register("/寄了", _ => sync.ReportFailure(), "击杀、采集或湖区舍弃次数达标后，报告当前分线触发失败");
+        Register("/寄了", _ => sync.ReportFailure(), "条件达标后，报告当前分线触发失败");
         mapCommands = new(query.CurrentPoints, () => { main.OpenPopulation(); population.Start(); }, timerWindow.ToggleVisibility);
         pi.UiBuilder.Draw += windows.Draw;
         pi.UiBuilder.OpenMainUi += main.ToggleMain;
@@ -66,6 +67,13 @@ public sealed class Plugin : IDalamudPlugin
         Services.Framework.Update += Update;
         Services.Chat.CheckMessageHandled += timer.OnChat;
         Services.Client.Logout += Logout;
+    }
+
+    private static void CopyDetail(string text)
+    {
+        if (!Services.Plugin.UiBuilder.UiPrepared || ImGui.GetCurrentContext().IsNull)
+            throw new InvalidOperationException("卫月界面尚未就绪");
+        ImGui.SetClipboardText(text);
     }
 
     private void Register(string name, Action<string> action, string help)
@@ -113,8 +121,8 @@ public sealed class Plugin : IDalamudPlugin
         mapCommands.Dispose();
         foreach (var name in commands) Services.Commands.RemoveHandler(name);
         counter.CountChanged -= monitor.OnCount;
-        sync.CounterUpdated -= monitor.ShowCounter;
-        sync.RoundFinished -= monitor.OnFinished;
+        sync.CounterUpdated -= monitor.RefreshCounter;
+        sync.RoundFinished -= monitor.RefreshCounter;
         triggerLog.Dispose();
         population.OpenRequested -= main.OpenPopulation;
         population.Dispose();

@@ -13,7 +13,7 @@ internal sealed class DiscardPage(Configuration config, HuntCatalog catalog, Dis
 
     internal void Draw()
     {
-        UiWidgets.SectionHeader("物品舍弃", "可触发时，右键普通背包中的物品，每次舍弃一组。", FontAwesomeIcon.TrashAlt);
+        UiWidgets.SectionHeader("物品舍弃", "右键每次舍弃一组。", FontAwesomeIcon.TrashAlt);
 
         UiWidgets.BeginCard("discard_settings", accentLeft: UiTheme.Gold);
         var enabled = config.EnableDiscard;

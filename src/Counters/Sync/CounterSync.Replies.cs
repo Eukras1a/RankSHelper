@@ -23,10 +23,13 @@ internal sealed partial class CounterSync
                 if (local.Sessions.TryGetValue(boundary.Zone, out var ongoing)) Publish(boundary.Zone, ongoing);
                 RoundFinished?.Invoke(boundary.Zone);
                 break;
-            case "Notice" when reply.Notice is { } notice:
+            case "EarlyNotice" when supportsEarlyActions && reply.Zone is { } place && CounterNotice.Early(place) is { } early:
+                messages.Brief(early);
+                break;
+            case "Notice" when reply.Notice is { Outcome: "failed" or "spawned" } notice && !HuntRules.IsCraftTerritory(notice.Zone.Territory):
                 messages.Brief(notice);
                 break;
-            case "Detail" when reply.Round is { } detail:
+            case "Detail" when reply.Round is { } detail && !HuntRules.IsCraftTerritory(detail.Zone.Territory):
                 ShowSettlement(detail, supportsScopedDetails);
                 break;
             case "DiscardAck" when reply.EventId is { } id:
@@ -67,7 +70,7 @@ internal sealed partial class CounterSync
                     foreach (var zone in pending.Keys.Where(zone => zone.World == world).ToArray()) CancelFinish(zone);
                 }
                 Services.Print(reply.Message == "本次目击不属于当前触发周期。"
-                    ? "本次触发记录不属于当前周期。"
+                    ? "本次不属于当前触发周期。"
                     : reply.Message ?? "计数服务拒绝了请求。");
                 break;
         }
@@ -154,8 +157,12 @@ internal sealed partial class CounterSync
         supportsGatherWindows = reply.SupportsGatherWindows;
         supportsPendingWindow = reply.SupportsPendingWindow;
         supportsDiscardFailure = reply.SupportsDiscardFailure;
+        supportsMinionFailure = reply.SupportsMinionFailure;
+        SupportsCraftCounts = reply.SupportsCraftCounts;
         supportsSilentSightings = reply.SupportsSilentSightings;
         supportsScopedDetails = reply.SupportsScopedDetails;
+        supportsEarlyActions = reply.SupportsEarlyActions;
+        supportsUntimedDiscards = supportsEarlyActions && reply.SupportsUntimedDiscards;
         retrySeconds = 5;
         nextOutbox = DateTime.MinValue;
         foreach (var row in reply.Active)

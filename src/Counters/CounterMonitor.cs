@@ -9,11 +9,11 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
     private long nextCheck;
     private uint visibleSpawn, candidate;
 
-    private static bool Loading => Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51];
+    internal static bool Loading => Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51];
 
     // 只向计数服务同步有计数规则的地图。读图或离开时清除位置。
     internal static Zone? Location(Zone zone) =>
-        zone.World != 0 && !HuntRules.Targets(zone.Territory).IsEmpty && !Loading ? zone : null;
+        zone.World != 0 && HuntRules.Tracks(zone.Territory) && !Loading ? zone : null;
 
     internal void OnPresence()
     {
@@ -27,38 +27,35 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
     internal void OnCount(Zone zone, KillCounter.Session run)
     {
         sync.Publish(zone, run);
-        ShowCounter(zone);
+        RefreshCounter(zone);
     }
 
-    internal void ShowCounter(Zone zone)
+    internal void RefreshCounter(Zone zone)
     {
-        if (zone == Services.CurrentZone) overlay.IsOpen = overlay.DrawConditions();
+        if (zone == Services.CurrentZone) overlay.RefreshVisibility();
     }
-
-    internal void OnFinished(Zone zone)
-    {
-        if (zone == Services.CurrentZone && (!NeedsCounter(zone) || !overlay.DrawConditions())) overlay.IsOpen = false;
-    }
-
-    private bool NeedsCounter(Zone zone) => sync.HasRun(zone) || HuntRules.DiscardFor(zone.Territory) != null;
 
     internal void Update(Zone zone)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         zone = Location(zone) ?? default;
+        sync.Field.Visit(zone);
         if (presence.Visit(zone, now)) visibleSpawn = candidate = 0;
         else if (now < nextCheck) return;
         nextCheck = now + 1_000;
         if (zone.World == 0)
         {
-            overlay.UpdateAvailability(zone, default, false);
+            overlay.UpdateAvailability(zone, default);
             return;
         }
-        overlay.UpdateAvailability(zone, sync.RefreshTiming(zone), NeedsCounter(zone));
-        var spawn = FindSpawn(zone);
+        var timing = sync.RefreshTiming(zone);
+        overlay.UpdateAvailability(zone, timing);
+        var minions = HuntRules.MinionsRequired(zone.Territory) > 0;
+        var spawn = minions ? sync.Field.ScanMinions(timing) : FindSpawn(zone);
         if (spawn == 0) { visibleSpawn = candidate = 0; return; }
+        sync.Field.LastSeenAt = now;
         if (visibleSpawn == spawn || (!sync.Ready && !sync.HasRun(zone))) return;
-        var at = presence.Recent(now);
+        var at = minions || HuntRules.IsCraftTerritory(zone.Territory) ? null : presence.Recent(now);
         // 对象可能比日志先到一帧，等下一次扫描再按普通目击静默结算。
         if (at == null && candidate != spawn) { candidate = spawn; return; }
         if (!sync.ReportSpawn(zone, spawn, at)) return;
@@ -78,6 +75,6 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
     {
         presence.Visit(default, 0);
         visibleSpawn = candidate = 0;
-        overlay.UpdateAvailability(default, default, false);
+        overlay.UpdateAvailability(default, default);
     }
 }

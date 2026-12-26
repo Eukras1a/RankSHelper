@@ -9,10 +9,10 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
 {
     internal void Draw()
     {
-        UiWidgets.SectionHeader("实时触发计数", "自动追踪击杀、采集与舍弃进度，支持跨线实时同步", FontAwesomeIcon.Bullseye);
+        UiWidgets.SectionHeader("实时触发计数", "追踪触发统计", FontAwesomeIcon.Bullseye);
 
         var zone = Services.CurrentZone;
-        if (!HuntRules.Targets(zone.Territory).IsEmpty)
+        if (HuntRules.Tracks(zone.Territory))
         {
             var huntName = catalog.ForTerritory(zone.Territory)?.Name;
             var header = string.IsNullOrEmpty(huntName) ? widgets.Location(zone) : $"{widgets.Location(zone)} · {huntName}";
@@ -20,13 +20,7 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
             ImGui.TextColored(UiTheme.GoldBright, $"当前地图：{header}");
             ImGui.Spacing();
 
-            var own = sync.DisplayedLocal(zone);
-            if (sync.Ready && sync.Active.TryGetValue(zone, out var shared))
-                widgets.DrawTargetProgressList(zone, shared.Counts, shared);
-            else if (own != null && (own.Counts.Count > 0 || own.Failures > 0))
-                widgets.DrawTargetProgressList(zone, own.Counts);
-            else
-                ImGui.TextColored(UiTheme.TextMuted, "当前分线暂无进行中的触发计数。");
+            widgets.DrawCurrent(zone, hud: false);
 
             if (HuntRules.CanReportFailure(zone.Territory))
             {
@@ -35,26 +29,21 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
                 if (UiWidgets.ActionButton("##tab_fail", "寄了点我", FontAwesomeIcon.SkullCrossbones, reason == null ? ButtonVariant.Danger : ButtonVariant.Secondary, disabled: reason != null))
                     sync.ReportFailure();
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason ?? "报告本线本轮失败，本周期继续累计");
+                    ImGui.SetTooltip(reason ?? CounterWidgets.ReportHint(zone));
             }
             UiWidgets.EndCard();
             ImGui.Spacing();
         }
 
         UiWidgets.BeginCard("cnt_settings", accentLeft: UiTheme.Aether);
-        var enabled = config.CountKills;
-        if (UiWidgets.ToggleSwitch("##cfg_count_kills", "记录触发计数", ref enabled, "自动统计本人及召唤物击杀、本人采集与物品舍弃"))
-        {
-            config.CountKills = enabled;
-            config.Save();
-        }
         if (!counter.Available)
         {
-            ImGui.Spacing();
             UiWidgets.Badge("当前游戏版本的击杀事件不可用", UiTheme.Warning, UiTheme.WarningSoft, FontAwesomeIcon.ExclamationTriangle);
+            ImGui.Spacing();
         }
-        ImGui.Spacing();
         DrawOverlaySettings();
+        ImGui.Spacing();
+        DrawAutoCopy();
         ImGui.Spacing();
         DrawDetailColors();
         UiWidgets.EndCard();
@@ -113,6 +102,16 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
         if (UiWidgets.ToggleSwitch("##cfg_compact", "精简模式", ref compact, "缩小悬浮窗内边距并隐藏连接状态点"))
         {
             config.CounterCompact = compact;
+            config.Save();
+        }
+    }
+
+    private void DrawAutoCopy()
+    {
+        var copy = config.AutoCopyDetails;
+        if (UiWidgets.ToggleSwitch("##cfg_copy_details", "自动复制结算详情", ref copy, "成功/寄了时复制"))
+        {
+            config.AutoCopyDetails = copy;
             config.Save();
         }
     }

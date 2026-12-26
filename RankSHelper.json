@@ -4,7 +4,7 @@
   "IconUrl": "https://eukrasia.top/main/RankSHelper/icon.png",
   "Punchline": "S怪触发小助手",
   "Description": "帮你更好地触发S怪",
-  "Changelog": "",
+  "Changelog": "1. 支持牛排和小异亚。2. 兼容 ACT 版共享计数。",
   "ApplicableVersion": "any",
   "Tags": [ "狩猎", "S怪", "RankSHelper" ]
 }

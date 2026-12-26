@@ -12,7 +12,7 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
 
     internal void Draw()
     {
-        UiWidgets.SectionHeader("当前触发周期", "查看本服所有正在进行的 S 怪触发周期与参与者排名", FontAwesomeIcon.Bolt);
+        UiWidgets.SectionHeader("当前触发周期", "查看本服所有正在进行的 S 怪触发周期与参与者统计", FontAwesomeIcon.Bolt);
 
         var world = Services.CurrentZone.World;
         if (world == 0)
@@ -135,12 +135,12 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
             }
 
             ImGui.Spacing();
-            widgets.DrawTargetProgressList(row.Zone, counts);
+            widgets.DrawTargetProgressList(row.Zone, counts, HuntRules.IsCraftTerritory(row.Zone.Territory) ? row : null);
 
             if (row.Contributors is { Count: > 0 })
             {
                 ImGui.Spacing();
-                ImGui.TextColored(UiTheme.TextSecondary, $"参与角色 ({row.Contributors.Count})");
+                ImGui.TextColored(UiTheme.TextSecondary, $"参与玩家 ({row.Contributors.Count})");
                 ImGui.Spacing();
                 DrawContributorChips(row.RankedContributors, availW);
             }

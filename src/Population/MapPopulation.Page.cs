@@ -9,7 +9,7 @@ internal sealed partial class MapPopulation
 {
     internal void Draw()
     {
-        UiWidgets.SectionHeader("地图人数探测", "查看各分线实时人数或通过玩家搜索统计全图角色数", FontAwesomeIcon.Users);
+        UiWidgets.SectionHeader("地图人数探测", "统计当前地图人数", FontAwesomeIcon.Users);
 
         var zone = Services.CurrentZone;
         if (zone.World == 0)
@@ -71,7 +71,7 @@ internal sealed partial class MapPopulation
             else
             {
                 ImGui.TextColored(UiTheme.TextPrimary, "分线人数尚未采样");
-                ImGui.TextColored(UiTheme.TextMuted, "在以太之光打开「移动至其他副本」菜单即可自动记录各分线人数。");
+                ImGui.TextColored(UiTheme.TextMuted, "在以太之光点开分线即可自动记录各分线人数。");
             }
             UiWidgets.EndCard();
             ImGui.Spacing();
@@ -79,7 +79,7 @@ internal sealed partial class MapPopulation
 
         UiWidgets.BeginCard("pop_scanner", accentLeft: Running ? UiTheme.Aether : UiTheme.BorderSubtle);
         ImGui.TextColored(UiTheme.TextPrimary, "全图玩家搜索统计");
-        ImGui.TextColored(UiTheme.TextMuted, "自动按等级、职业与大国防联军分批检索并去重统计当前地图人数");
+        ImGui.TextColored(UiTheme.TextMuted, "自动统计当前地图人数");
         ImGui.Spacing();
 
         var (fg, bg) = state switch

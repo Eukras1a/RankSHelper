@@ -9,7 +9,8 @@ internal readonly record struct DiscardRule(uint Item, int StackSize)
 
 internal static class HuntRules
 {
-    private sealed record CounterRule(uint[] Targets, int DiscardSize, int KillsPerTarget, int GathersRequired, int DiscardsRequired);
+    private sealed record CounterRule(uint[] Targets, int DiscardSize, int KillsPerTarget, int GathersRequired,
+        int DiscardsRequired, int MinionsRequired, bool Craft);
     private static readonly Dictionary<uint, CounterRule> Rules = LoadRules();
 
     private static Dictionary<uint, CounterRule> LoadRules()
@@ -19,6 +20,8 @@ internal static class HuntRules
     }
 
     internal static ReadOnlySpan<uint> Targets(uint territory) => Rules.GetValueOrDefault(territory)?.Targets;
+    internal static bool Tracks(uint territory) => Rules.ContainsKey(territory);
+    internal static int MinionsRequired(uint territory) => Rules.GetValueOrDefault(territory)?.MinionsRequired ?? 0;
 
     // Keep in sync with Extra's CampingRule.UsesPoints and FateRule.NeedsPatrol.
     internal static bool RequiresSpawnPoints(uint territory) => territory switch
@@ -35,10 +38,12 @@ internal static class HuntRules
     internal static int KillsPerTarget(uint territory) => Rules.GetValueOrDefault(territory)?.KillsPerTarget ?? 0;
     internal static bool IsKillTerritory(uint territory) => KillsPerTarget(territory) > 0;
     internal static int GathersRequired(uint territory) => Rules.GetValueOrDefault(territory)?.GathersRequired ?? 0;
-    internal static bool UsesCountWindow(uint territory) => IsKillTerritory(territory) || GathersRequired(territory) > 0;
+    internal static bool IsCraftTerritory(uint territory) => Rules.GetValueOrDefault(territory)?.Craft == true;
+    internal static bool UsesCountWindow(uint territory) =>
+        IsKillTerritory(territory) || GathersRequired(territory) > 0 || IsCraftTerritory(territory);
     internal static int DiscardsRequired(uint territory) => Rules.GetValueOrDefault(territory)?.DiscardsRequired ?? 0;
     internal static bool CanReportFailure(uint territory) =>
-        UsesCountWindow(territory) || DiscardsRequired(territory) > 0;
+        IsKillTerritory(territory) || GathersRequired(territory) > 0 || DiscardsRequired(territory) > 0 || MinionsRequired(territory) > 0;
 
     internal static DiscardRule? DiscardFor(uint territory) =>
         Rules.GetValueOrDefault(territory) is { DiscardSize: > 0 } rule ? new(rule.Targets[0], rule.DiscardSize) : null;

@@ -17,16 +17,33 @@ internal sealed partial class CounterSync
         if (!HuntRules.CanReportFailure(zone.Territory)) return "当前地图不支持报告「寄了」。";
         if (IsFinishing(zone)) return "本轮正在等待结算。";
         var discards = HuntRules.DiscardsRequired(zone.Territory);
-        if (discards > 0)
+        var minions = HuntRules.MinionsRequired(zone.Territory);
+        if (minions > 0)
+        {
+            if (zone != Field.Zone || CounterMonitor.Location(Services.CurrentZone) != zone)
+                return "请等待当前分线的现场计数。";
+            if (Field.Nearby < minions) return $"周围 {FieldCounters.Radius} 米内需至少 {minions} 人携带小异亚。";
+            if (!Ready || zone.World != world) return "请等待计数服务连接后再报告。";
+            if (!supportsMinionFailure) return "当前计数服务尚不支持狭缝报告「寄了」。";
+            if (sentLocation != zone) return "正在同步当前分线。";
+            if (Field.Spawn != 0 || Field.Timing.SeenAt > 0) return "本线已目击狭缝。";
+            if (!Field.Timing.Ready || KnownWindow(zone, Field.Timing.Window) is not { } window)
+                return "正在确认当前分线的触发状态。";
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (now < window.Open) return "当前分线不可触发。";
+            if (SeenSince(zone, window.Open)) return "本线已触发狭缝。";
+            if (boundaries.GetValueOrDefault(zone) is { Outcome: "failed" } last && now - last.Ended < 15_000)
+                return "本线已报告过触发失败，请稍后再试。";
+        }
+        else if (discards > 0)
         {
             if (!Ready || zone.World != world) return "请等待计数服务连接后确认本线舍弃次数。";
             if (!supportsDiscardFailure) return "当前计数服务尚不支持湖区报告「寄了」。";
             var shared = Active.GetValueOrDefault(zone);
             if (shared?.Window is not { } window || shared.Counts.GetValueOrDefault(0u) < discards)
                 return $"本线本轮需累计 {discards} 次有效舍弃。";
-            if (recentSpawns.GetValueOrDefault(zone).At >= window.Open ||
-                config.PendingSightings.Exists(s => s.Zone == zone && s.Player == character && s.At >= window.Open))
-                return "本轮已目击 S 怪，不能报告「寄了」。";
+            if (SeenSince(zone, window.Open))
+                return "本轮已触发 S 怪，不能报告「寄了」。";
             if (config.PendingDiscards.Exists(d => d.Zone == zone && d.Player == character && d.At >= window.Open))
                 return "正在等待计数服务确认舍弃记录。";
         }
@@ -46,12 +63,24 @@ internal sealed partial class CounterSync
         return seconds > 0 ? $"请在 {Math.Ceiling(seconds)} 秒后再报告触发失败。" : null;
     }
 
+    private bool SeenSince(Zone zone, long open) => recentSpawns.GetValueOrDefault(zone).At >= open ||
+        config.PendingSightings.Exists(s => s.Zone == zone && s.Player == character && s.At >= open);
+
     internal void ReportFailure()
     {
         var zone = Services.CurrentZone;
+        var minions = HuntRules.MinionsRequired(zone.Territory) > 0;
+        if (minions && zone == Field.Zone && !CounterMonitor.Loading) Field.ScanMinions(RefreshTiming(zone));
         if (FailureUnavailable(zone) is { } reason) { Services.Print(reason); return; }
         nextFailureReport = DateTime.UtcNow.AddSeconds(15);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (minions)
+        {
+            // 人数只在点击当下有效，断线不补发，也不创建个人计数。
+            socket!.Send(new { type = "MinionFailure", zone, epoch = Epoch(zone), at = now,
+                nearby = Field.Nearby, window = KnownWindow(zone, Field.Timing.Window) });
+            return;
+        }
         // 舍弃事件已逐笔上报，收到分轮回执后再按事件时间划分本机记录。
         KillCounter.Session? submitted = null;
         if (HuntRules.DiscardFor(zone.Territory) == null) local.Sessions.Remove(zone, out submitted);
@@ -78,30 +107,23 @@ internal sealed partial class CounterSync
     {
         var window = query.Timing(zone).Window;
         ShowSettlement(new(0, zone, run.Started, run.LastUpdate, now, outcome, character, new(run.Counts),
-            new() { [character] = run.CycleTotal }, window, window?.Probability(now), run.CycleCounts(),
-            run.CycleStarted == 0 ? run.Started : run.CycleStarted, run.Failures + (outcome == "failed" ? 1 : 0))
+            new() { [character] = run.Counts.Values.Sum() }, window, window?.Probability(now),
+            CycleStarted: run.CycleStarted == 0 ? run.Started : run.CycleStarted, Failures: run.Failures + (outcome == "failed" ? 1 : 0))
             { OwnCounts = run.Counts }, scoped: true);
     }
 
     private void ShowSettlement(CounterRound row, bool scoped)
     {
-        if (row.Ended == null || row.Outcome == null) return;
-        var participated = row.Contributors?.GetValueOrDefault(character) > 0;
-        if (HuntRules.IsKillTerritory(row.Zone.Territory))
-        {
-            // 离线或旧服务只有本人分项。跨轮成功时，旧版周期合计不能当作本轮击杀。
-            if (row.KillCountsByPlayer == null && row.OwnCounts is { } own &&
-                (scoped || row.Outcome == "failed" || row.Failures == 0))
-                row = row with { KillCountsByPlayer = new() { [character] = own } };
-            participated = row.KillCountsByPlayer?.GetValueOrDefault(character)?.Values.Any(n => n > 0) == true;
-        }
+        if (row.Ended == null || row.Outcome is not { } outcome) return;
+        var attempt = CounterDetail.ForAttempt(row, character, scoped,
+            checkingCounts.GetValueOrDefault(row.Zone) ?? Active.GetValueOrDefault(row.Zone));
         // 消息在途时角色可能已经切图或换线，展示前再检查一次。
-        if (!participated || CounterMonitor.Location(Services.CurrentZone) != row.Zone)
+        if (attempt == null || !CounterDetail.Participated(attempt, character) || CounterMonitor.Location(Services.CurrentZone) != row.Zone)
         {
-            messages.Brief(new(row.Id, row.Zone, row.Outcome, row.Probability));
+            messages.Brief(new(row.Id, row.Zone, outcome, row.Probability));
             return;
         }
-        messages.Detail(row);
+        messages.Detail(attempt, character);
     }
 
     private void SendFinish(Zone zone, PendingFinish finish)

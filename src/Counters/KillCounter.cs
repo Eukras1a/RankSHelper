@@ -109,16 +109,14 @@ internal sealed class KillCounter : IDisposable
         }
     }
 
-    private readonly Configuration config;
     private readonly Hook<PacketDispatcher.Delegates.HandleActorControlPacket>? hook;
     internal Dictionary<Zone, Session> Sessions { get; } = [];
     internal bool Available => hook != null;
     internal event Action<Zone, Session>? CountChanged;
     private bool disposed;
 
-    internal KillCounter(Configuration config)
+    internal KillCounter()
     {
-        this.config = config;
         var address = PacketDispatcher.Addresses.HandleActorControlPacket.Value;
         if (address == 0) return;
         try
@@ -138,7 +136,7 @@ internal sealed class KillCounter : IDisposable
         uint arg4, uint arg5, uint arg6, uint arg7, uint arg8, GameObjectId targetId, bool isRecorded)
     {
         hook!.Original(entityId, category, arg1, killerId, arg3, arg4, arg5, arg6, arg7, arg8, targetId, isRecorded);
-        if (category != 6 || !config.CountKills) return;
+        if (category != 6) return;
         if (Services.Framework.IsInFrameworkUpdateThread) RecordKill(entityId, killerId);
         else _ = Services.Framework.RunOnFrameworkThread(() => RecordKill(entityId, killerId));
     }
@@ -165,7 +163,7 @@ internal sealed class KillCounter : IDisposable
 
     internal void Record(Zone zone, uint target)
     {
-        if (disposed || !config.CountKills) return;
+        if (disposed) return;
         if (!Sessions.TryGetValue(zone, out var run)) Sessions[zone] = run = new();
         run.AddObservation(target, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         CountChanged?.Invoke(zone, run);
@@ -173,7 +171,7 @@ internal sealed class KillCounter : IDisposable
 
     internal void RecordDiscard(Zone zone, long at, TriggerWindow? window)
     {
-        if (disposed || !config.CountKills || HuntRules.DiscardFor(zone.Territory) is not { } rule) return;
+        if (disposed || HuntRules.DiscardFor(zone.Territory) is not { } rule) return;
         if (!Sessions.TryGetValue(zone, out var run)) Sessions[zone] = run = new();
         run.Discards.Add(at);
         run.LastUpdate = Math.Max(run.LastUpdate, at);
