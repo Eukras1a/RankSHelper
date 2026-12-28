@@ -52,5 +52,15 @@ internal readonly record struct HuntOutlook(bool? Triggerable, string Phase, Att
     };
 }
 
-internal sealed record SpawnPoint(string Key, float X, float Y, bool? State = null);
+internal sealed record SpawnPoint(string Key, float X, float Y, bool? State = null)
+{
+    private const string Prefix = "SpawnPoint";
+    internal int? Number => Key.StartsWith(Prefix, StringComparison.Ordinal) &&
+        int.TryParse(Key.Substring(Prefix.Length), System.Globalization.NumberStyles.None, null, out var n) && n > 0 ? n : null;
+
+    internal string LinkText => Number is { } number
+        ? FormattableString.Invariant($"{number:D2} ({X:F2}, {Y:F2})")
+        : FormattableString.Invariant($"({X:F2}, {Y:F2})");
+}
+
 internal sealed record HuntMap(SpawnPoint?[]? SpawnPoints);

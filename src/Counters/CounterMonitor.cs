@@ -1,4 +1,3 @@
-using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.ClientState.Objects.Types;
 
 namespace RankSHelper;
@@ -6,10 +5,11 @@ namespace RankSHelper;
 internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, CounterWindow overlay)
 {
     private readonly SpawnPresence presence = new();
-    private long nextCheck;
+    private long nextCheck, entrySignal;
     private uint visibleSpawn, candidate;
+    internal Func<bool> ExtraBusy { private get; init; } = static () => true;
 
-    internal static bool Loading => Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51];
+    internal static bool Loading => PlayerActivity.Loading;
 
     // 只向计数服务同步有计数规则的地图。读图或离开时清除位置。
     internal static Zone? Location(Zone zone) =>
@@ -17,7 +17,10 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
 
     internal void OnPresence()
     {
-        if (!Loading) presence.Record(Services.CurrentZone, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var zone = Services.CurrentZone;
+        if (Loading || zone != sync.Field.Zone) entrySignal = now;
+        else presence.Record(zone, now);
     }
 
     // 拆分和舍弃之间可能出现 S 怪，发出操作前直接复查附近目标。
@@ -38,9 +41,21 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
     internal void Update(Zone zone)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        zone = Location(zone) ?? default;
+        var location = Location(zone) ?? default;
+        var moved = presence.Visit(location, now);
+        // 进图气息可能早于首帧，保留原始时间，仅用于阻止自动点寄。
+        if (entrySignal > 0 && !Loading && zone.World != 0 && zone.Territory != 0)
+        {
+            if (moved && now - entrySignal <= SpawnPresence.MaxAge) presence.Record(location, entrySignal);
+            entrySignal = 0;
+        }
+        zone = location;
         sync.Field.Visit(zone);
-        if (presence.Visit(zone, now)) visibleSpawn = candidate = 0;
+        if (moved)
+        {
+            visibleSpawn = candidate = 0;
+            sync.CancelAutoFailure();
+        }
         else if (now < nextCheck) return;
         nextCheck = now + 1_000;
         if (zone.World == 0)
@@ -52,7 +67,13 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
         overlay.UpdateAvailability(zone, timing);
         var minions = HuntRules.MinionsRequired(zone.Territory) > 0;
         var spawn = minions ? sync.Field.ScanMinions(timing) : FindSpawn(zone);
-        if (spawn == 0) { visibleSpawn = candidate = 0; return; }
+        if (spawn == 0)
+        {
+            visibleSpawn = candidate = 0;
+            sync.UpdateAutoFailure(zone, timing, now, presence.LastSignal, ExtraBusy);
+            return;
+        }
+        sync.CancelAutoFailure();
         sync.Field.LastSeenAt = now;
         if (visibleSpawn == spawn || (!sync.Ready && !sync.HasRun(zone))) return;
         var at = minions || HuntRules.IsCraftTerritory(zone.Territory) ? null : presence.Recent(now);
@@ -73,6 +94,7 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
 
     internal void Logout()
     {
+        entrySignal = 0;
         presence.Visit(default, 0);
         visibleSpawn = candidate = 0;
         overlay.UpdateAvailability(default, default);

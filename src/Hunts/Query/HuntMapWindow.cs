@@ -146,7 +146,7 @@ internal sealed class HuntMapWindow(HuntCatalog catalog) : Window("候选点位#
                 if (ImGui.IsItemClicked())
                 {
                     selected = hoveredIdx;
-                    Services.GameGui.OpenMapWithMapLink(new(territory, info.Id, hp.X, hp.Y));
+                    Services.GameGui.OpenMapWithMapLink(hp.MapLink(territory, info.Id));
                 }
             }
 
@@ -199,7 +199,7 @@ internal sealed class HuntMapWindow(HuntCatalog catalog) : Window("候选点位#
                 if (clicked && info != null)
                 {
                     selected = i;
-                    Services.GameGui.OpenMapWithMapLink(new(territory, info.Id, pt.X, pt.Y));
+                    Services.GameGui.OpenMapWithMapLink(pt.MapLink(territory, info.Id));
                 }
                 ImGui.Dummy(new Vector2(0f, UiTheme.Px(4f)));
             }

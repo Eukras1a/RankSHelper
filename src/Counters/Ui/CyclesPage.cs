@@ -12,7 +12,7 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
 
     internal void Draw()
     {
-        UiWidgets.SectionHeader("当前触发周期", "查看本服所有正在进行的 S 怪触发周期与参与者统计", FontAwesomeIcon.Bolt);
+        UiWidgets.SectionHeader("当前触发周期", FontAwesomeIcon.Bolt);
 
         var world = Services.CurrentZone.World;
         if (world == 0)
@@ -61,9 +61,9 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
             any = true;
             UiWidgets.BeginCard($"cyc_local_{zone}", accentLeft: UiTheme.Aether);
             ImGui.TextColored(UiTheme.TextPrimary, widgets.Location(zone));
-            ImGui.TextColored(UiTheme.TextMuted, $"开始于 {UiWidgets.FormatTime(run.CycleStarted == 0 ? run.Started : run.CycleStarted)}");
+            ImGui.TextColored(UiTheme.TextMuted, $"本轮开始于 {UiWidgets.FormatTime(run.Started)}");
             ImGui.Spacing();
-            widgets.DrawTargetProgressList(zone, run.CycleCounts());
+            widgets.DrawTargetProgressList(zone, run.Counts);
             UiWidgets.EndCard();
             ImGui.Dummy(new Vector2(0f, UiTheme.Px(4f)));
         }
@@ -77,9 +77,6 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
 
     private void DrawCycleCard(CounterRound row, bool expanded, Action onToggle)
     {
-        // 湖区按本轮进度判断能否报告失败，周期累计单独保留在标题栏。
-        var counts = HuntRules.DiscardsRequired(row.Zone.Territory) > 0 ? row.Counts : row.CycleCounts ?? row.Counts;
-        var started = row.CycleStarted == 0 ? row.Started : row.CycleStarted;
         var accent = row.Failures > 0 ? UiTheme.Danger : row.Window != null ? UiTheme.Aether : UiTheme.Gold;
 
         UiWidgets.BeginCard($"cycle_{row.Id}", accentLeft: accent);
@@ -90,19 +87,10 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
         var loc = widgets.Location(row.Zone);
         var huntName = catalog.ForTerritory(row.Zone.Territory)?.Name;
         var title = string.IsNullOrEmpty(huntName) ? loc : $"{loc} · {huntName}";
-        var titleSize = ImGui.CalcTextSize(title);
+        if (UiWidgets.Foldout($"##cycle_hdr_{row.Id}", title, ref expanded)) onToggle();
+        var headerH = ImGui.GetItemRectSize().Y;
 
-        var headerH = Math.Max(UiTheme.Px(26f), titleSize.Y + UiTheme.Px(4f));
-        if (ImGui.InvisibleButton($"##cycle_hdr_{row.Id}", new Vector2(availW, headerH)))
-            onToggle();
-        var hovered = ImGui.IsItemHovered();
-
-        var chevron = expanded ? FontAwesomeIcon.ChevronDown : FontAwesomeIcon.ChevronRight;
-        UiWidgets.DrawCenteredIcon(draw, pos, new Vector2(UiTheme.Px(16f), headerH), chevron, hovered ? UiTheme.GoldBright : UiTheme.TextSecondary);
-        draw.AddText(new Vector2(pos.X + UiTheme.Px(22f), pos.Y + (headerH - titleSize.Y) * 0.5f), UiTheme.U32(hovered ? UiTheme.GoldBright : UiTheme.TextPrimary), title);
-
-        // Right-aligned badges: total count + optional failures
-        var totalStr = $"累计 {row.CycleTotal} 次";
+        var totalStr = $"本轮 {row.AttemptTotal} 次";
         var totalSize = ImGui.CalcTextSize(totalStr);
         var badgeH = totalSize.Y + UiTheme.Px(6f);
         var badgeW = totalSize.X + UiTheme.Px(16f);
@@ -123,10 +111,7 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
         if (expanded)
         {
             ImGui.Spacing();
-            var meta = row.Failures > 0
-                ? $"开始于 {UiWidgets.FormatTime(started)}  ·  本轮已完成 {row.AttemptTotal} 次"
-                : $"开始于 {UiWidgets.FormatTime(started)}";
-            ImGui.TextColored(UiTheme.TextMuted, meta);
+            ImGui.TextColored(UiTheme.TextMuted, $"本轮开始于 {UiWidgets.FormatTime(row.Started)}");
 
             if (row.Window != null)
             {
@@ -135,14 +120,14 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
             }
 
             ImGui.Spacing();
-            widgets.DrawTargetProgressList(row.Zone, counts, HuntRules.IsCraftTerritory(row.Zone.Territory) ? row : null);
+            widgets.DrawTargetProgressList(row.Zone, row.Counts, HuntRules.IsCraftTerritory(row.Zone.Territory) ? row : null);
 
-            if (row.Contributors is { Count: > 0 })
+            if (row.RankedContributors is { Length: > 0 } players)
             {
                 ImGui.Spacing();
-                ImGui.TextColored(UiTheme.TextSecondary, $"参与玩家 ({row.Contributors.Count})");
+                ImGui.TextColored(UiTheme.TextSecondary, $"参与玩家 ({players.Length}) · 本周期累计贡献");
                 ImGui.Spacing();
-                DrawContributorChips(row.RankedContributors, availW);
+                DrawContributorChips(players, availW);
             }
         }
 

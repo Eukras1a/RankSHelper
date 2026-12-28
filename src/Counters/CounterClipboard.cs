@@ -61,7 +61,8 @@ internal sealed class CounterDetail
             ? row.KillCountsByPlayer?.GetValueOrDefault(player)?.Values.Any(n => n > 0) == true
             : row.Contributors?.GetValueOrDefault(player) > 0 && (row.OwnCounts == null || row.OwnCounts.Values.Any(n => n > 0));
 
-    internal static CounterDetail Format(CounterRound row, string world, string map, string? hunt, Func<uint, string> targetName)
+    internal static CounterDetail Format(CounterRound row, string world, string map, string? hunt, Func<uint, string> targetName,
+        string? character = null, KeyValuePair<uint, long>[]? localDiscards = null)
     {
         var ended = row.Ended ?? throw new ArgumentException("缺少结算时间", nameof(row));
         var failed = row.Outcome == "failed";
@@ -109,6 +110,9 @@ internal sealed class CounterDetail
             lines.Append($"\n    {name} × {player.Value}");
             if (row.KillCountsByPlayer?.GetValueOrDefault(player.Key) is { } personal)
                 AddCounts(personal, "        ");
+            if (player.Key == character && localDiscards != null)
+                foreach (var item in localDiscards)
+                    lines.Append($"\n        {targetName(item.Key)} - {item.Value}");
         }
         parts.Add((Tone.Highlight, lines.ToString()));
         return detail;

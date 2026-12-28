@@ -6,7 +6,64 @@ namespace RankSHelper.Ui;
 
 internal static partial class UiWidgets
 {
-    internal static bool ToggleSwitch(string id, string label, ref bool value, string? hint = null)
+    internal static void AddLabel(this ImDrawListPtr draw, Vector2 position, Vector4 color, string text, OverlayAppearance? style)
+    {
+        if (style is { ShadowEnabled: true, ShadowOpacity: > 0 })
+            DrawTextShadow(draw, position, text, style);
+        draw.AddText(position, UiTheme.U32(color), text);
+    }
+
+    private static void DrawTextShadow(ImDrawListPtr draw, Vector2 position, string text, OverlayAppearance style)
+    {
+        const int limit = OverlayAppearance.MaxShadowOffset;
+        var origin = position + new Vector2(Math.Clamp(style.ShadowOffsetX, -limit, limit),
+            Math.Clamp(style.ShadowOffsetY, -limit, limit));
+        var color = style.ShadowRgb is { } rgb ? UiTheme.Hex(rgb) : UiTheme.CounterShadow;
+        var alpha = Math.Clamp(style.ShadowOpacity, 0, 100) / 100f;
+        var radius = Math.Clamp(style.ShadowBlur, 0, OverlayAppearance.MaxShadowBlur);
+        if (radius == 0)
+        {
+            draw.AddText(origin, UiTheme.U32(color, alpha), text);
+            return;
+        }
+
+        ReadOnlySpan<float> weights = radius == 1 ? [0.25f, 0.5f, 0.25f] : [0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f];
+        for (var y = -radius; y <= radius; y++)
+        for (var x = -radius; x <= radius; x++)
+        {
+            var opacity = alpha * weights[x + radius] * weights[y + radius];
+            draw.AddText(origin + new Vector2(x, y), UiTheme.U32(color, opacity), text);
+        }
+    }
+
+    internal static void TextColored(Vector4 color, string text, OverlayAppearance? style)
+    {
+        if (style == null)
+        {
+            ImGui.TextColored(color, text);
+            return;
+        }
+        ImGui.GetWindowDrawList().AddLabel(ImGui.GetCursorScreenPos(), color, text, style);
+        ImGui.Dummy(ImGui.CalcTextSize(text));
+    }
+
+    internal static bool Foldout(string id, string title, ref bool expanded, Vector4? titleColor = null)
+    {
+        var pos = ImGui.GetCursorScreenPos();
+        var height = Math.Max(UiTheme.Px(26f), ImGui.GetTextLineHeight() + UiTheme.Px(4f));
+        var pressed = ImGui.InvisibleButton(id, new Vector2(AvailWidth, height));
+        if (pressed) expanded = !expanded;
+
+        var hovered = ImGui.IsItemHovered();
+        var draw = ImGui.GetWindowDrawList();
+        var chevron = expanded ? FontAwesomeIcon.ChevronDown : FontAwesomeIcon.ChevronRight;
+        DrawCenteredIcon(draw, pos, new Vector2(UiTheme.Px(16f), height), chevron, hovered ? UiTheme.GoldBright : UiTheme.TextSecondary);
+        var textPos = pos + new Vector2(UiTheme.Px(22f), (height - ImGui.GetTextLineHeight()) * 0.5f);
+        draw.AddText(textPos, UiTheme.U32(hovered ? UiTheme.GoldBright : titleColor ?? UiTheme.TextPrimary), title);
+        return pressed;
+    }
+
+    internal static bool ToggleSwitch(string id, string label, ref bool value, string? hint = null, string? trailingText = null)
     {
         var draw = ImGui.GetWindowDrawList();
         var pos = ImGui.GetCursorScreenPos();
@@ -18,7 +75,7 @@ internal static partial class UiWidgets
         var switchH = UiTheme.Px(20f);
         var contentH = labelSize.Y + (hintSize.Y > 0 ? UiTheme.Px(2f) + hintSize.Y : 0f);
         var rowH = Math.Max(switchH, contentH);
-        var hitW = Math.Max(availW, switchW + labelSize.X + UiTheme.Px(12f));
+        var hitW = trailingText == null ? Math.Max(availW, switchW + labelSize.X + UiTheme.Px(12f)) : availW;
 
         var pressed = ImGui.InvisibleButton(id, new Vector2(hitW, rowH));
         var hovered = ImGui.IsItemHovered();
@@ -27,7 +84,16 @@ internal static partial class UiWidgets
         var swPos = new Vector2(pos.X + hitW - switchW, pos.Y + (rowH - switchH) * 0.5f);
         var textX = pos.X;
         var textY = pos.Y + (rowH - contentH) * 0.5f;
-        draw.PushClipRect(pos, new Vector2(swPos.X - UiTheme.Px(8f), pos.Y + rowH), true);
+        var textRight = swPos.X - UiTheme.Px(8f);
+        if (trailingText != null)
+        {
+            var size = ImGui.CalcTextSize(trailingText);
+            var x = textRight - size.X;
+            draw.AddText(new Vector2(x, pos.Y + (rowH - size.Y) * 0.5f), UiTheme.U32(UiTheme.TextSecondary), trailingText);
+            textRight = x - UiTheme.Px(8f);
+            if (hovered && labelSize.X > textRight - textX) ImGui.SetTooltip(label);
+        }
+        draw.PushClipRect(pos, new Vector2(textRight, pos.Y + rowH), true);
         draw.AddText(new Vector2(textX, textY), UiTheme.U32(UiTheme.TextPrimary), label);
         if (!string.IsNullOrEmpty(hint))
             draw.AddText(new Vector2(textX, textY + labelSize.Y + UiTheme.Px(2f)), UiTheme.U32(UiTheme.TextMuted), hint);
@@ -53,12 +119,14 @@ internal static partial class UiWidgets
         ButtonVariant variant = ButtonVariant.Secondary,
         Vector2? size = null,
         bool disabled = false,
-        Vector4? labelColor = null)
+        Vector4? labelColor = null,
+        float? iconWidth = null,
+        OverlayAppearance? textStyle = null)
     {
         var draw = ImGui.GetWindowDrawList();
         var labelSize = ImGui.CalcTextSize(label);
         var iconGap = icon.HasValue ? UiTheme.Px(6f) : 0f;
-        var iconW = icon.HasValue ? UiTheme.Px(14f) : 0f;
+        var iconW = icon.HasValue ? iconWidth ?? UiTheme.Px(14f) : 0f;
         var padX = UiTheme.Px(14f);
         var padY = UiTheme.Px(7f);
         var btnSize = size ?? new Vector2(padX * 2f + iconW + iconGap + labelSize.X, Math.Max(UiTheme.Px(30f), labelSize.Y + padY * 2f));
@@ -116,7 +184,7 @@ internal static partial class UiWidgets
             DrawCenteredIcon(draw, new Vector2(startX, pos.Y), new Vector2(iconW, btnSize.Y), ic, fg);
             startX += iconW + iconGap;
         }
-        draw.AddText(new Vector2(startX, pos.Y + (btnSize.Y - labelSize.Y) * 0.5f), UiTheme.U32(labelColor ?? fg), label);
+        draw.AddLabel(new Vector2(startX, pos.Y + (btnSize.Y - labelSize.Y) * 0.5f), labelColor ?? fg, label, textStyle);
 
         return clicked && !disabled;
     }

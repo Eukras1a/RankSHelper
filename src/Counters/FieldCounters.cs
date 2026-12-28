@@ -7,7 +7,7 @@ namespace RankSHelper;
 internal sealed class FieldCounters
 {
     internal const int Radius = 10;
-    private const uint WeeEa = 423, NarrowRift = 10622;
+    private const uint NarrowRift = 10622;
     private readonly HashSet<uint> nearby = [];
     private long? lastCraft;
     internal Zone Zone { get; private set; }
@@ -39,7 +39,7 @@ internal sealed class FieldCounters
             if (obj is IBattleNpc { NameId: NarrowRift, IsDead: false } npc) Spawn = npc.EntityId;
             else if (obj is IPlayerCharacter player && player.EntityId is not (0 or 0xE0000000) &&
                 Vector3.DistanceSquared(origin, player.Position) <= Radius * Radius &&
-                player.CurrentMinion?.RowId == WeeEa)
+                player.CurrentMinion?.RowId == HuntRules.WeeEa)
                 nearby.Add(player.EntityId);
         }
         return Spawn;

@@ -81,6 +81,9 @@ internal sealed partial class CounterSync
         var zone = boundary.Zone;
         if (boundaries.TryGetValue(zone, out var seen) && seen.Id >= boundary.Id) return;
         boundaries[zone] = boundary;
+        if (HuntRules.DiscardFor(zone.Territory) is { Item: 0 } &&
+            config.LochsDiscards.RemoveAll(e => e.Zone == zone && e.At <= boundary.Ended) > 0)
+            InvalidateDiscardItems();
         checkingCounts.Remove(zone);
         if (boundary.Outcome != "failed" && countWindows.TryGetValue(zone, out var priorWindow) &&
             (priorWindow.Open <= boundary.Ended || PreferTimer(boundary, null, priorWindow) == null))
@@ -172,6 +175,8 @@ internal sealed partial class CounterSync
             sentFinishes.Remove(zone);
             if (finish.Epoch != Epoch(zone) || (finish.Submitted == null && !Active.ContainsKey(zone)) ||
                 (!supportsDiscardFailure && HuntRules.DiscardsRequired(zone.Territory) > 0)) pending.Remove(zone);
+            // 自动报告断线后不补发。快照仍在同一轮时把在途计数归还本机。
+            else if (finish.Automatic) CancelFinish(zone);
         }
         foreach (var (zone, run) in local.Sessions.Where(entry => entry.Key.World == world).ToArray())
         {

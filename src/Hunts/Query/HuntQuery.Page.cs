@@ -13,15 +13,9 @@ internal sealed partial class HuntQuery
 
     internal void Draw()
     {
-        UiWidgets.SectionHeader("熊站刷新查询", "按刷新时间、天气和时段估算可触发时间，结果使用本地时间", FontAwesomeIcon.SearchLocation);
+        UiWidgets.SectionHeader("熊站刷新查询", FontAwesomeIcon.SearchLocation);
 
         UiWidgets.BeginCard("query_auto", accentLeft: UiTheme.Aether);
-        var auto = config.QueryOnZoneChange;
-        if (UiWidgets.ToggleSwitch("##qry_auto", "进图时自动查询并在聊天栏提示", ref auto, "进入 S 怪所在地图时自动查询当前分线的触发状态"))
-        {
-            config.QueryOnZoneChange = auto;
-            config.Save();
-        }
         DrawEntryOptions();
         ImGui.Spacing();
         var fishEyes = config.QueryFishEyes;
@@ -178,8 +172,6 @@ internal sealed partial class HuntQuery
 
     private void DrawEntryOptions()
     {
-        if (!config.QueryOnZoneChange) return;
-        ImGui.Spacing();
         var colors = new ChatColorRow("进图配色");
         var available = colors.Pick("可触发", config.TriggerableColor, Configuration.DefaultTriggerableColor);
         var unavailable = colors.Pick("不可触发", config.UntriggerableColor, Configuration.DefaultUntriggerableColor);

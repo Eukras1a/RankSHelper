@@ -12,37 +12,51 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
     MapPopulation population, HuntQuery query, CounterWindow overlay, DiscardMenu discardMenu, TimerWindow timerWindow)
     : Window("S怪小助手###RankSHelper")
 {
-    private enum NavTab { Counter, Cycles, Population, Query, Discard, Timer }
+    private enum NavTab { Counter, Cycles, Population, Query, Discard, Timer, Pets }
+    private static readonly int TabCount = Enum.GetValues<NavTab>().Length;
 
     private NavTab activeTab = NavTab.Counter;
     private readonly CounterPage counterPage = new(config, catalog, counter, sync, overlay.Widgets);
     private readonly CyclesPage cyclesPage = new(catalog, counter, sync, overlay.Widgets);
     private readonly DiscardPage discardPage = new(config, catalog, discardMenu);
+    private readonly PetPage petPage = new(config, catalog);
     private IDisposable? themeScope;
     private bool minimized;
     private Vector2? expandedSize;
+    internal FloatingIconWindow IconWindow => field ??= new(Restore);
 
     internal void ToggleMain()
     {
-        if (IsOpen && minimized)
-        {
-            minimized = false;
-            BringToFront();
-        }
-        else Toggle();
+        if (IsOpen && !minimized) IsOpen = false;
+        else Restore();
     }
 
     internal void OpenPopulation()
     {
+        activeTab = NavTab.Population;
+        Restore();
+    }
+
+    private void Restore()
+    {
+        IconWindow.IsOpen = false;
         minimized = false;
         IsOpen = true;
-        activeTab = NavTab.Population;
         BringToFront();
+    }
+
+    private void ShowIcon()
+    {
+        IconWindow.Position = ImGui.GetWindowPos() - ImGui.GetMainViewport().Pos;
+        IconWindow.IsOpen = true;
+        IsOpen = false;
     }
 
     public override void OnOpen()
     {
         minimized = false;
+        counterPage.CollapseSettings();
+        timerWindow.CollapseOverlaySettings();
         Size = new Vector2(780, 540);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
@@ -55,7 +69,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
         if (minimized)
         {
             Flags |= ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse | ImGuiWindowFlags.NoSavedSettings;
-            minimum = maximum = new Vector2(256f, 50f);
+            minimum = maximum = new Vector2(292f, 50f);
         }
         else if (expandedSize is { } size)
         {
@@ -83,7 +97,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             () => IsOpen = false,
             compact ? null : sync.ConnectionState,
             rightActions: !compact && overlay.DrawConditions() ? DrawHudHeaderToggle : null,
-            onToggleMinimized: ToggleMinimized, minimized: compact);
+            onToggleMinimized: ToggleMinimized, minimized: compact, onShowIcon: ShowIcon);
         if (compact) return;
 
         var avail = ImGui.GetContentRegionAvail();
@@ -123,21 +137,6 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
         using var pad = ImRaii.PushStyle(ImGuiStyleVar.WindowPadding, new Vector2(UiTheme.Px(12f), UiTheme.Px(14f)));
         if (ImGui.BeginChild("##main_sidebar", new Vector2(width, height), false, ImGuiWindowFlags.AlwaysUseWindowPadding))
         {
-            var activeCount = sync.Ready && sync.Active.Count > 0 ? sync.Active.Count.ToString() : null;
-
-            if (UiWidgets.SidebarNavItem("##nav_counter", FontAwesomeIcon.Bullseye, "实时计数", activeTab == NavTab.Counter))
-                activeTab = NavTab.Counter;
-            if (UiWidgets.SidebarNavItem("##nav_cycles", FontAwesomeIcon.Bolt, "触发周期", activeTab == NavTab.Cycles, activeCount, UiTheme.Aether))
-                activeTab = NavTab.Cycles;
-            if (UiWidgets.SidebarNavItem("##nav_discard", FontAwesomeIcon.TrashAlt, "物品舍弃", activeTab == NavTab.Discard))
-                activeTab = NavTab.Discard;
-            if (UiWidgets.SidebarNavItem("##nav_pop", FontAwesomeIcon.Users, "地图人数", activeTab == NavTab.Population))
-                activeTab = NavTab.Population;
-            if (UiWidgets.SidebarNavItem("##nav_query", FontAwesomeIcon.SearchLocation, "熊站查询", activeTab == NavTab.Query))
-                activeTab = NavTab.Query;
-            if (UiWidgets.SidebarNavItem("##nav_timer", FontAwesomeIcon.Clock, "开怪计时", activeTab == NavTab.Timer))
-                activeTab = NavTab.Timer;
-
             var character = Services.Character;
             var lineHeight = ImGui.GetTextLineHeight();
             var cardHeight = character.Length > 0
@@ -147,6 +146,22 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             var bottomH = cardHeight + spacing;
             var showOverlayButton = overlay.DrawConditions();
             if (showOverlayButton) bottomH += UiTheme.Px(30f) + 2f * spacing;
+
+            var rowHeight = Math.Clamp(MathF.Floor((ImGui.GetContentRegionAvail().Y - bottomH) / TabCount - spacing),
+                UiTheme.Px(28f), UiTheme.Px(38f));
+            void Tab(NavTab page, string id, FontAwesomeIcon icon, string label, string? badge = null)
+            {
+                if (UiWidgets.SidebarNavItem(id, icon, label, activeTab == page, rowHeight, badge)) activeTab = page;
+            }
+            var activeCount = sync.Ready && sync.Active.Count > 0 ? sync.Active.Count.ToString() : null;
+            Tab(NavTab.Counter, "##nav_counter", FontAwesomeIcon.Bullseye, "实时计数");
+            Tab(NavTab.Cycles, "##nav_cycles", FontAwesomeIcon.Bolt, "触发周期", activeCount);
+            Tab(NavTab.Discard, "##nav_discard", FontAwesomeIcon.TrashAlt, "物品舍弃");
+            Tab(NavTab.Pets, "##nav_pets", FontAwesomeIcon.Paw, "宠物设置");
+            Tab(NavTab.Population, "##nav_pop", FontAwesomeIcon.Users, "地图人数");
+            Tab(NavTab.Query, "##nav_query", FontAwesomeIcon.SearchLocation, "熊站查询");
+            Tab(NavTab.Timer, "##nav_timer", FontAwesomeIcon.Clock, "开怪计时");
+
             var remaining = ImGui.GetContentRegionAvail().Y - bottomH;
             if (remaining > 0f) ImGui.Dummy(new Vector2(0f, remaining));
 
@@ -207,6 +222,7 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
                 case NavTab.Counter: counterPage.Draw(); break;
                 case NavTab.Cycles: cyclesPage.Draw(); break;
                 case NavTab.Discard: discardPage.Draw(); break;
+                case NavTab.Pets: petPage.Draw(); break;
                 case NavTab.Population: population.Draw(); break;
                 case NavTab.Query: query.Draw(); break;
                 case NavTab.Timer: timerWindow.DrawPage(); break;

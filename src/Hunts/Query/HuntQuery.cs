@@ -1,4 +1,5 @@
 using Dalamud.Game.ClientState.Conditions;
+using Dalamud.Game.Text.SeStringHandling.Payloads;
 
 namespace RankSHelper;
 
@@ -8,6 +9,9 @@ internal readonly record struct HuntTiming(bool Ready, TriggerWindow? Window, lo
 
 internal sealed partial class HuntQuery : IDisposable
 {
+    private sealed record PointRequest(QueryKey Key, string World, CancellationToken Token,
+        HuntStatus? EntryStatus = null, bool Refresh = false);
+
     private readonly Configuration config;
     private readonly HuntCatalog catalog;
     private readonly HuntMapWindow map;
@@ -19,7 +23,7 @@ internal sealed partial class HuntQuery : IDisposable
     private CancellationTokenSource visit = new();
     private Zone previousZone;
     private QueryKey? pendingEntryStatus;
-    private (QueryKey Key, string World, HuntStatus Status)? pendingEntryMap;
+    private PointRequest? pendingEntryPoints;
     private int selectedHunt;
     private int selectedInstance;
     private uint selectedWorld;
@@ -29,7 +33,7 @@ internal sealed partial class HuntQuery : IDisposable
     private QueryResult[] results = [];
     private long nextResultRead, nextMapRead;
     private Task<(SpawnPoint[] Points, string? Error)>? pointsTask;
-    private (QueryKey Key, string World, CancellationToken? Automatic, bool Refresh)? requestedPoints;
+    private PointRequest? requestedPoints;
     private string message = "";
 
     internal HuntQuery(Configuration config, HuntCatalog catalog, HuntMapWindow map)
@@ -56,37 +60,21 @@ internal sealed partial class HuntQuery : IDisposable
         if (Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51]) return;
         var zone = Services.Client.IsLoggedIn ? Services.CurrentZone : default;
         if (zone != previousZone) EnterZone(zone);
-        var autoMapEnabled = config.QueryOnZoneChange && config.ShowPointsOnZoneChange;
+        var autoMapEnabled = config.ShowPointsOnZoneChange;
         if (!autoMapEnabled) map.CloseAutomatic();
 
-        if (pointsTask is { IsCompleted: true } finishedPoints && requestedPoints is { } pointKey)
+        if (pointsTask is { IsCompleted: true } finishedPoints && requestedPoints is { } request)
         {
             pointsTask = null;
             var (points, error) = finishedPoints.GetAwaiter().GetResult();
-            if (zone.World != 0 && (pointKey.Automatic == null || (autoMapEnabled && !pointKey.Automatic.Value.IsCancellationRequested)))
-            {
-                if (pointKey.Refresh)
-                {
-                    if (map.IsOpen) map.SetPoints(points, error);
-                }
-                else if (error != null)
-                {
-                    message = error;
-                    Services.Print(error);
-                }
-                if (!pointKey.Refresh && (pointKey.Automatic != null || error == null))
-                {
-                    if (pointKey.Automatic == null) map.OpenMap(pointKey.Key, pointKey.World);
-                    map.SetPoints(points, error);
-                }
-                nextMapRead = Environment.TickCount64 + BearData.MapIntervalMs;
-            }
+            if (zone.World != 0 && !request.Token.IsCancellationRequested)
+                CompletePoints(request, points, error, autoMapEnabled);
         }
         if (statusTask is { IsCompleted: true } finishedStatus && requested != null)
         {
             statusTask = null;
             var rows = finishedStatus.GetAwaiter().GetResult();
-            if (automaticStatus == null || (config.QueryOnZoneChange && !automaticStatus.Value.IsCancellationRequested))
+            if (automaticStatus is not { IsCancellationRequested: true })
             {
                 results = rows;
                 nextResultRead = Environment.TickCount64 + BearData.TimerIntervalMs;
@@ -97,23 +85,41 @@ internal sealed partial class HuntQuery : IDisposable
         if (statusTask == null && pendingEntryStatus is { } key)
         {
             pendingEntryStatus = null;
-            if (config.QueryOnZoneChange) StartStatus(key, [catalog.WorldName(zone.World)], visit.Token);
+            StartStatus(key, [catalog.WorldName(zone.World)], visit.Token);
         }
-        if (pointsTask == null && pendingEntryMap is { } popup)
+        if (pointsTask == null && pendingEntryPoints is { EntryStatus: { } entryStatus } entry)
         {
-            pendingEntryMap = null;
-            // A previous map request may have kept this popup waiting across an ET boundary.
-            if (autoMapEnabled && Evaluate(popup.Key, popup.Status) is { CanAttempt: true } outlook)
+            pendingEntryPoints = null;
+            // A previous map request may have kept this visit waiting across an ET boundary.
+            var outlook = Evaluate(entry.Key, entryStatus);
+            if (outlook.CanAttempt)
             {
-                map.OpenMap(popup.Key, popup.World, $"进图时 · {outlook.Phase}");
-                StartPoints(popup.Key, popup.World, visit.Token);
+                if (autoMapEnabled) map.OpenMap(entry.Key, entry.World, $"进图时 · {outlook.Phase}");
+                StartPoints(entry);
             }
+            else PrintEntry(entry.Key, entry.World, outlook);
         }
         if (pointsTask == null && map.IsOpen && map.Target is { } target && Environment.TickCount64 >= nextMapRead)
+            StartPoints(new(target.Key, target.World, lifetime.Token, Refresh: true));
+    }
+
+    private void CompletePoints(PointRequest request, SpawnPoint[] points, string? error, bool autoMapEnabled)
+    {
+        if (request.EntryStatus is { } status)
         {
-            requestedPoints = (target.Key, target.World, null, true);
-            pointsTask = FetchPoints(target.Key, target.World, lifetime.Token);
+            PrintEntry(request.Key, request.World, Evaluate(request.Key, status), points);
+            if (!autoMapEnabled || !map.IsOpen || map.Target != (request.Key, request.World)) return;
         }
+
+        if (!request.Refresh && error != null)
+        {
+            message = error;
+            Services.Print(error);
+            if (request.EntryStatus == null) return;
+        }
+        if (request.EntryStatus == null && !request.Refresh) map.OpenMap(request.Key, request.World);
+        if (map.IsOpen) map.SetPoints(points, error);
+        nextMapRead = Environment.TickCount64 + BearData.MapIntervalMs;
     }
 
     private void EnterZone(Zone zone)
@@ -123,7 +129,7 @@ internal sealed partial class HuntQuery : IDisposable
         visit = new();
         previousZone = zone;
         pendingEntryStatus = null;
-        pendingEntryMap = null;
+        pendingEntryPoints = null;
         map.CloseAutomatic();
         if (zone.World == 0) { results = []; map.IsOpen = false; return; }
         var here = catalog.ForTerritory(zone.Territory);
@@ -132,7 +138,7 @@ internal sealed partial class HuntQuery : IDisposable
         if (idx >= 0) selectedHunt = idx;
         selectedInstance = (int)zone.Instance;
         selectedWorld = zone.World;
-        if (config.QueryOnZoneChange) pendingEntryStatus = new(here, zone.Instance);
+        pendingEntryStatus = new(here, zone.Instance);
     }
 
     private HuntOutlook Evaluate(QueryKey key, HuntStatus status) =>
@@ -140,27 +146,48 @@ internal sealed partial class HuntQuery : IDisposable
 
     private void NotifyOnEntry(QueryKey key, QueryResult row)
     {
-        var location = Zone.WithInstance($"{row.World} · {catalog.ZoneName(key.Hunt.Territory)}", key.Instance);
         if (row.Status is not { } status)
         {
+            var location = Zone.WithInstance($"{row.World} · {catalog.ZoneName(key.Hunt.Territory)}", key.Instance);
             Services.Print($"{location} · {key.Hunt.Name} · {row.Error ?? "熊站查询失败"}");
             return;
         }
         var outlook = Evaluate(key, status);
-        if (outlook.Triggerable is { } triggerable)
+        if (HuntRules.RequiresSpawnPoints(key.Hunt.Territory) && outlook.CanAttempt)
         {
-            // 只有首段表示当前状态，后续的「预计可触发」属于预报。
-            var text = outlook.Message;
-            var split = text.IndexOf(" · ", StringComparison.Ordinal);
-            var notice = Services.ChatPrefix()
-                .AddText($"{location} · ").AddUiForeground(key.Hunt.Name, 31).AddText(" · ")
-                .AddUiForeground(split < 0 ? text : text[..split], triggerable ? config.TriggerableColor : config.UntriggerableColor);
-            if (split >= 0) notice.AddText(text[split..]);
-            Services.Chat.Print(notice.Build());
+            // 聊天栏按消息添加时间戳，等点位返回后和状态一起输出。
+            pendingEntryPoints = new(key, row.World, visit.Token, status);
+            return;
         }
-        else Services.Print($"{location} · {key.Hunt.Name} · {outlook.Message}");
-        if (config.ShowPointsOnZoneChange && HuntRules.RequiresSpawnPoints(key.Hunt.Territory) && outlook.CanAttempt)
-            pendingEntryMap = (key, row.World, status);
+        PrintEntry(key, row.World, outlook);
+    }
+
+    private void PrintEntry(QueryKey key, string world, HuntOutlook outlook, SpawnPoint[]? points = null)
+    {
+        var territory = key.Hunt.Territory;
+        var location = Zone.WithInstance($"{world} · {catalog.ZoneName(territory)}", key.Instance);
+        if (outlook.Triggerable is not { } triggerable)
+        {
+            Services.Print($"{location} · {key.Hunt.Name} · {outlook.Message}");
+            return;
+        }
+        // 只有首段表示当前状态，后续的「预计可触发」属于预报。
+        var text = outlook.Message;
+        var split = text.IndexOf(" · ", StringComparison.Ordinal);
+        var notice = Services.ChatPrefix()
+            .AddText($"{location} · ").AddUiForeground(key.Hunt.Name, 31).AddText(" · ")
+            .AddUiForeground(split < 0 ? text : text[..split], triggerable ? config.TriggerableColor : config.UntriggerableColor);
+        if (split >= 0) notice.AddText(text[split..]);
+
+        if (outlook.CanAttempt && points is { Length: > 0 } && catalog.Map(territory) is { Id: > 0, SizeFactor: > 0 } info)
+        {
+            foreach (var point in points.OrderBy(p => p.Number ?? int.MaxValue))
+            {
+                notice.Add(NewLinePayload.Payload);
+                notice.Append(point.ChatLink(territory, info.Id));
+            }
+        }
+        Services.Chat.Print(notice.Build());
     }
 
     private void RefreshVisibleResults()
@@ -204,17 +231,21 @@ internal sealed partial class HuntQuery : IDisposable
         return new(true, status?.Window, status?.Seen ?? 0, status?.DeathAt ?? 0);
     }
 
-    private void StartPoints(QueryKey key, string world, CancellationToken? automatic = null)
+    private void StartPoints(QueryKey key, string world) => StartPoints(new(key, world, lifetime.Token));
+
+    private void StartPoints(PointRequest request)
     {
-        message = "";
-        requestedPoints = (key, world, automatic, false);
-        pointsTask = FetchPoints(key, world, automatic ?? lifetime.Token);
+        if (!request.Refresh) message = "";
+        requestedPoints = request;
+        pointsTask = FetchPoints(request);
     }
 
-    private async Task<(SpawnPoint[] Points, string? Error)> FetchPoints(QueryKey key, string world, CancellationToken token)
+    private async Task<(SpawnPoint[] Points, string? Error)> FetchPoints(PointRequest request)
     {
-        var opens = key == requested ? results.FirstOrDefault(r => r.World == world)?.Status?.Window?.Open ?? 0 : 0;
-        try { return (await bear.Points(world, key.Hunt.BearKey, key.Instance, opens, token).ConfigureAwait(false), null); }
+        var key = request.Key;
+        var status = request.EntryStatus ?? (key == requested ? results.FirstOrDefault(r => r.World == request.World)?.Status : null);
+        var opens = status?.Window?.Open ?? 0;
+        try { return (await bear.Points(request.World, key.Hunt.BearKey, key.Instance, opens, request.Token).ConfigureAwait(false), null); }
         catch (Exception ex) { return ([], ErrorText(ex)); }
     }
 

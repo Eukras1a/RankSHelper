@@ -1,4 +1,5 @@
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.Addon.Lifecycle;
 using Dalamud.Game.Command;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
@@ -17,6 +18,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ExtraIpc ipc;
     private readonly TriggerLog triggerLog;
     private readonly DiscardMenu discardMenu;
+    private readonly PetSwitcher pets;
     private readonly MapPopulation population;
     private readonly MapChatCommands mapCommands;
     private readonly HuntQuery query;
@@ -24,11 +26,14 @@ public sealed class Plugin : IDalamudPlugin
     private readonly TimerWindow timerWindow;
     private readonly MainWindow main;
     private readonly CounterMonitor monitor;
+    private readonly CounterFont counterFont;
     private readonly EventWaitHandle? counterOwner;
+    private readonly CancellationTokenSource warmup = new();
 
     public Plugin(IDalamudPluginInterface pi)
     {
         pi.Create<Services>();
+        StartupWarmup.Start(warmup.Token);
         var config = pi.GetPluginConfig() as Configuration ?? new();
         if (config.Version < 2) { config.Version = 2; config.Save(); }
         var catalog = new HuntCatalog();
@@ -39,9 +44,12 @@ public sealed class Plugin : IDalamudPlugin
         sync = new(config, counter, CounterServiceAddress, CounterServiceToken, query, new(catalog, config, CopyDetail));
         ipc = new(pi, query.Data, sync);
         population = new(catalog);
-        var overlay = new CounterWindow(config, sync, catalog);
-        monitor = new(catalog, sync, overlay);
-        discardMenu = new(monitor, config);
+        counterFont = CounterFont.Create(pi.UiBuilder, catalog, config.DiscardItems);
+        var overlay = new CounterWindow(config, sync, catalog, counterFont);
+        monitor = new(catalog, sync, overlay) { ExtraBusy = ipc.IsExtraBusy };
+        discardMenu = new(monitor, config) { ExtraBusy = ipc.IsExtraBusy };
+        pets = new(config, ipc.IsExtraBusy);
+        ipc.RegisterAutomation(discardMenu, pets);
         timer = new(config);
         timerWindow = new(config, timer);
         triggerLog = new(counter, sync, discardMenu, () =>
@@ -52,6 +60,7 @@ public sealed class Plugin : IDalamudPlugin
         main = new(config, catalog, counter, sync, population, query, overlay, discardMenu, timerWindow);
         population.OpenRequested += main.OpenPopulation;
         windows.AddWindow(main);
+        windows.AddWindow(main.IconWindow);
         windows.AddWindow(overlay);
         windows.AddWindow(timerWindow);
         windows.AddWindow(map);
@@ -66,6 +75,8 @@ public sealed class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenConfigUi += main.ToggleMain;
         Services.Framework.Update += Update;
         Services.Chat.CheckMessageHandled += timer.OnChat;
+        Services.Addons.RegisterListener(AddonEvent.PreDraw, WorldTravelQueue.Addon, WorldTravelText.OnDraw);
+        Services.Addons.RegisterListener(AddonEvent.PreRequestedUpdate, WorldTravelQueue.Tracker, WorldTravelText.OnTrackerUpdate);
         Services.Client.Logout += Logout;
     }
 
@@ -85,7 +96,7 @@ public sealed class Plugin : IDalamudPlugin
     private void Update(IFramework framework)
     {
         var zone = Services.CurrentZone;
-        if (timer.UpdateAndTakeReminder(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } reminder && zone.World != 0)
+        if (timerWindow.UpdateAndTakeReminder(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) is { } reminder && zone.World != 0)
         {
             try { reminder.Send(); }
             catch (Exception ex) { Services.Log.Warning(ex, "Failed to send the pull timer reminder"); }
@@ -95,12 +106,14 @@ public sealed class Plugin : IDalamudPlugin
         query.Update();
         monitor.Update(zone);
         discardMenu.Update(zone);
+        pets.Update(zone);
     }
 
     private void Logout(int type, int code)
     {
         timerWindow.Logout();
         discardMenu.Cancel();
+        pets.Reset();
         counter.Sessions.Clear();
         sync.Logout();
         monitor.Logout();
@@ -110,10 +123,14 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        warmup.Cancel();
+        warmup.Dispose();
         discardMenu.Dispose();
         ipc.Dispose();
         Services.Framework.Update -= Update;
         Services.Chat.CheckMessageHandled -= timer.OnChat;
+        Services.Addons.UnregisterListener(AddonEvent.PreDraw, WorldTravelQueue.Addon, WorldTravelText.OnDraw);
+        Services.Addons.UnregisterListener(AddonEvent.PreRequestedUpdate, WorldTravelQueue.Tracker, WorldTravelText.OnTrackerUpdate);
         Services.Client.Logout -= Logout;
         Services.Plugin.UiBuilder.Draw -= windows.Draw;
         Services.Plugin.UiBuilder.OpenMainUi -= main.ToggleMain;
@@ -131,5 +148,6 @@ public sealed class Plugin : IDalamudPlugin
         counterOwner?.Dispose();
         query.Dispose();
         windows.RemoveAllWindows();
+        counterFont.Dispose();
     }
 }

@@ -13,6 +13,21 @@ internal static partial class UiWidgets
 
     internal static float AvailWidth => CardStack.TryPeek(out var s) ? s.InnerWidth : Math.Max(40f, ImGui.GetContentRegionAvail().X);
 
+    internal static void DrawPluginIcon(Vector2 pos, float size, bool hovered = false)
+    {
+        var draw = ImGui.GetWindowDrawList();
+        var end = pos + new Vector2(size);
+        var radius = UiTheme.Px(6f);
+        if (UiTheme.GetPluginIcon()?.GetWrapOrDefault() is { } wrap)
+            draw.AddImageRounded(wrap.Handle, pos, end, Vector2.Zero, Vector2.One, 0xFFFFFFFF, radius);
+        else
+        {
+            draw.AddRectFilled(pos, end, UiTheme.U32(UiTheme.GoldSoft), radius);
+            DrawCenteredIcon(draw, pos, new Vector2(size), FontAwesomeIcon.Crosshairs, UiTheme.Gold);
+        }
+        draw.AddRect(pos, end, UiTheme.U32(hovered ? UiTheme.GoldBright : UiTheme.BorderAccent), radius);
+    }
+
     internal static float DrawWindowHeader(
         string id,
         string title,
@@ -23,16 +38,19 @@ internal static partial class UiWidgets
         bool draggable = true,
         bool showPluginIcon = true,
         Action? onToggleMinimized = null,
-        bool minimized = false)
+        bool minimized = false,
+        Action? onShowIcon = null,
+        float? overlayWidth = null)
     {
         var draw = ImGui.GetWindowDrawList();
-        var pos = ImGui.GetWindowPos();
-        var width = ImGui.GetWindowWidth();
+        var pos = overlayWidth.HasValue ? ImGui.GetCursorScreenPos() : ImGui.GetWindowPos();
+        var width = overlayWidth ?? ImGui.GetWindowWidth();
         var height = UiTheme.Px(50f);
         var padX = UiTheme.Px(16f);
 
         // Header surface + subtle bottom divider + top gold accent hairline
-        draw.AddRectFilled(pos, pos + new Vector2(width, height), UiTheme.U32(UiTheme.BgHeader), UiTheme.Px(10f), ImDrawFlags.RoundCornersTop);
+        if (!overlayWidth.HasValue)
+            draw.AddRectFilled(pos, pos + new Vector2(width, height), UiTheme.U32(UiTheme.BgHeader), UiTheme.Px(10f), ImDrawFlags.RoundCornersTop);
         draw.AddRectFilledMultiColor(
             pos + new Vector2(UiTheme.Px(14f), 0f),
             pos + new Vector2(width - UiTheme.Px(14f), UiTheme.Px(2f)),
@@ -40,31 +58,20 @@ internal static partial class UiWidgets
             UiTheme.U32(UiTheme.Gold, 0.65f),
             UiTheme.U32(UiTheme.Gold, 0.65f),
             UiTheme.U32(UiTheme.Gold, 0.05f));
-        draw.AddLine(pos + new Vector2(0f, height), pos + new Vector2(width, height), UiTheme.U32(UiTheme.BorderSubtle), 1f);
+        draw.AddLine(pos + new Vector2(0f, height), pos + new Vector2(width, height), ImGui.GetColorU32(ImGuiCol.Border), 1f);
 
         // Left: emblem + title + subtitle
         var cursorX = pos.X + padX;
         if (showPluginIcon)
         {
             var iconSize = UiTheme.Px(26f);
-            var iconPos = new Vector2(cursorX, pos.Y + (height - iconSize) * 0.5f);
-            if (UiTheme.GetPluginIcon()?.GetWrapOrDefault() is { } wrap)
-            {
-                draw.AddImageRounded(wrap.Handle, iconPos, iconPos + new Vector2(iconSize), Vector2.Zero, Vector2.One, 0xFFFFFFFF, UiTheme.Px(6f));
-                draw.AddRect(iconPos, iconPos + new Vector2(iconSize), UiTheme.U32(UiTheme.Gold, 0.45f), UiTheme.Px(6f));
-            }
-            else
-            {
-                draw.AddRectFilled(iconPos, iconPos + new Vector2(iconSize), UiTheme.U32(UiTheme.GoldSoft), UiTheme.Px(6f));
-                draw.AddRect(iconPos, iconPos + new Vector2(iconSize), UiTheme.U32(UiTheme.Gold, 0.5f), UiTheme.Px(6f));
-                DrawCenteredIcon(draw, iconPos, new Vector2(iconSize), FontAwesomeIcon.Crosshairs, UiTheme.Gold);
-            }
+            DrawPluginIcon(new Vector2(cursorX, pos.Y + (height - iconSize) * 0.5f), iconSize);
             cursorX += iconSize + UiTheme.Px(10f);
         }
 
         var titleSize = ImGui.CalcTextSize(title);
         var titleY = pos.Y + (height - titleSize.Y) * 0.5f;
-        draw.AddText(new Vector2(cursorX, titleY), UiTheme.U32(UiTheme.TextPrimary), title);
+        draw.AddText(new Vector2(cursorX, titleY), ImGui.GetColorU32(ImGuiCol.Text), title);
         cursorX += titleSize.X + UiTheme.Px(10f);
 
         if (!string.IsNullOrEmpty(subtitle))
@@ -80,22 +87,20 @@ internal static partial class UiWidgets
 
         // Right controls: close button, optional extra actions, connection badge
         var btnSize = UiTheme.Px(28f);
-        var closePos = new Vector2(pos.X + width - padX - btnSize, pos.Y + (height - btnSize) * 0.5f);
-        var rightEdge = closePos.X - UiTheme.Px(8f);
-
-        ImGui.SetCursorScreenPos(closePos);
-        if (IconButton($"##{id}_close", FontAwesomeIcon.Times, "关闭窗口", size: btnSize))
-            onClose();
-
-        if (onToggleMinimized != null)
+        if (overlayWidth.HasValue) btnSize = Math.Max(btnSize, ImGui.GetFontSize() + UiTheme.Px(6f));
+        var rightEdge = pos.X + width - padX;
+        void HeaderAction(string key, FontAwesomeIcon icon, string tooltip, Action? action)
         {
-            var togglePos = new Vector2(rightEdge - btnSize, closePos.Y);
-            ImGui.SetCursorScreenPos(togglePos);
-            if (IconButton($"##{id}_minimize", minimized ? FontAwesomeIcon.WindowRestore : FontAwesomeIcon.Minus,
-                    minimized ? "还原窗口" : "最小化", size: btnSize))
-                onToggleMinimized();
-            rightEdge = togglePos.X - UiTheme.Px(8f);
+            if (action == null) return;
+            var buttonPos = new Vector2(rightEdge - btnSize, pos.Y + (height - btnSize) * 0.5f);
+            ImGui.SetCursorScreenPos(buttonPos);
+            if (IconButton($"##{id}_{key}", icon, tooltip, size: btnSize)) action();
+            rightEdge = buttonPos.X - UiTheme.Px(8f);
         }
+        HeaderAction("close", FontAwesomeIcon.Times, "关闭窗口", onClose);
+        HeaderAction("minimize", minimized ? FontAwesomeIcon.WindowRestore : FontAwesomeIcon.Minus,
+            minimized ? "还原窗口" : "最小化", onToggleMinimized);
+        HeaderAction("icon", FontAwesomeIcon.CompressAlt, "收起为悬浮图标", onShowIcon);
 
         if (rightActions != null)
         {
@@ -120,7 +125,7 @@ internal static partial class UiWidgets
             ImGui.SetCursorScreenPos(pos);
             ImGui.InvisibleButton($"##{id}_drag", new Vector2(dragWidth, height));
             if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
-                ImGui.SetWindowPos(pos + ImGui.GetIO().MouseDelta);
+                ImGui.SetWindowPos(ImGui.GetWindowPos() + ImGui.GetIO().MouseDelta);
         }
 
         ImGui.SetCursorScreenPos(pos + new Vector2(0f, height));
@@ -133,12 +138,12 @@ internal static partial class UiWidgets
         FontAwesomeIcon icon,
         string label,
         bool selected,
+        float height,
         string? badge = null,
         Vector4? badgeColor = null)
     {
         var draw = ImGui.GetWindowDrawList();
         var availW = Math.Min(AvailWidth, Math.Max(40f, ImGui.GetContentRegionAvail().X));
-        var height = UiTheme.Px(38f);
         var pos = ImGui.GetCursorScreenPos();
         var size = new Vector2(availW, height);
 
@@ -189,7 +194,7 @@ internal static partial class UiWidgets
         return clicked;
     }
 
-    internal static void SectionHeader(string title, string? subtitle = null, FontAwesomeIcon? icon = null)
+    internal static void SectionHeader(string title, FontAwesomeIcon? icon = null)
     {
         var draw = ImGui.GetWindowDrawList();
         var pos = ImGui.GetCursorScreenPos();
@@ -204,17 +209,7 @@ internal static partial class UiWidgets
         }
 
         draw.AddText(new Vector2(x, pos.Y), UiTheme.U32(UiTheme.TextPrimary), title);
-        var nextY = pos.Y + titleSize.Y;
-
-        if (!string.IsNullOrEmpty(subtitle))
-        {
-            nextY += UiTheme.Px(3f);
-            var subSize = ImGui.CalcTextSize(subtitle);
-            draw.AddText(new Vector2(pos.X, nextY), UiTheme.U32(UiTheme.TextMuted), subtitle);
-            nextY += subSize.Y;
-        }
-
-        ImGui.SetCursorScreenPos(new Vector2(pos.X, nextY + UiTheme.Px(6f)));
+        ImGui.SetCursorScreenPos(new Vector2(pos.X, pos.Y + titleSize.Y + UiTheme.Px(6f)));
         ImGui.Dummy(Vector2.Zero);
     }
 

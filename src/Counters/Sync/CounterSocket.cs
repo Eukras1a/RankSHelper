@@ -5,7 +5,6 @@ using System.Threading.Channels;
 
 namespace RankSHelper;
 
-// The socket worker only exchanges immutable JSON with the framework thread.
 internal sealed class CounterSocket : IDisposable
 {
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
@@ -24,26 +23,28 @@ internal sealed class CounterSocket : IDisposable
     internal CounterSocket(Uri endpoint, string token, uint world, string player, Zone? location, bool act,
         string? device = null, bool observer = false)
     {
-        if (act) Send(new { type = "Watch", world, player, protocol = 2, zone = location, client = "act", device, observer });
-        else Send(new { type = "Watch", world, player, protocol = 2, zone = location });
-        Completion = Task.Run(() => Run(endpoint, token));
+        object watch = act
+            ? new { type = "Watch", world, player, protocol = 2, zone = location, client = "act", device, observer }
+            : new { type = "Watch", world, player, protocol = 2, zone = location };
+        Completion = Task.Run(() => Run(endpoint, token, watch));
     }
 
     internal void Send<T>(T message) => outgoing.Writer.TryWrite(JsonSerializer.SerializeToUtf8Bytes(message, WireJson));
 
-    private async Task<string> Run(Uri endpoint, string token)
+    private async Task<string> Run(Uri endpoint, string token, object watch)
     {
         using var socket = new ClientWebSocket();
         using var session = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         try
         {
+            var first = JsonSerializer.SerializeToUtf8Bytes(watch, WireJson);
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
             socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
             if (token.Length > 0) socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
             session.CancelAfter(TimeSpan.FromSeconds(10));
             await socket.ConnectAsync(endpoint, session.Token).ConfigureAwait(false);
             // A server must also answer Watch before the connection is ready to share counts.
-            var sending = SendLoop(socket, session.Token);
+            var sending = SendLoop(socket, first, session.Token);
             var receiving = ReceiveLoop(socket, session);
             try { await (await Task.WhenAny(sending, receiving).ConfigureAwait(false)).ConfigureAwait(false); }
             finally
@@ -59,8 +60,9 @@ internal sealed class CounterSocket : IDisposable
         catch (Exception ex) { return ex.Message; }
     }
 
-    private async Task SendLoop(ClientWebSocket socket, CancellationToken token)
+    private async Task SendLoop(ClientWebSocket socket, byte[] first, CancellationToken token)
     {
+        await socket.SendAsync(first.AsMemory(), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
         await foreach (var data in outgoing.Reader.ReadAllAsync(token).ConfigureAwait(false))
             await socket.SendAsync(data.AsMemory(), WebSocketMessageType.Text, true, token).ConfigureAwait(false);
         await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, token).ConfigureAwait(false);

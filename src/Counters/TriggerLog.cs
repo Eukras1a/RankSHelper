@@ -47,7 +47,7 @@ internal sealed class TriggerLog : IDisposable
         {
             if (HuntRules.DiscardFor(zone.Territory) is { } rule &&
                 message.TryGetIntParameter(1, out var quantity) && rule.Matches(item, quantity) && IsSelf(message) != false)
-                sync.RecordDiscard(zone, quantity, discardMenu.TakeReceipt(zone, item, quantity));
+                sync.RecordDiscard(zone, item, quantity, discardMenu.TakeReceipt(zone, item, quantity));
             return;
         }
         if (HuntRules.GathersRequired(zone.Territory) == 0 || !HuntRules.Targets(zone.Territory).Contains(item)) return;

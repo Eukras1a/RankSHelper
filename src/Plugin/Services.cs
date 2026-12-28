@@ -10,6 +10,7 @@ internal sealed class Services
     [PluginService] internal static IDalamudPluginInterface Plugin { get; private set; } = null!;
     [PluginService] internal static IClientState Client { get; private set; } = null!;
     [PluginService] internal static IPlayerState Player { get; private set; } = null!;
+    [PluginService] internal static IUnlockState Unlocks { get; private set; } = null!;
     [PluginService] internal static IObjectTable Objects { get; private set; } = null!;
     [PluginService] internal static IGameInteropProvider Interop { get; private set; } = null!;
     [PluginService] internal static IDataManager Data { get; private set; } = null!;
@@ -20,6 +21,7 @@ internal sealed class Services
     [PluginService] internal static IChatGui Chat { get; private set; } = null!;
     [PluginService] internal static IContextMenu ContextMenu { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
+    [PluginService] internal static IAddonLifecycle Addons { get; private set; } = null!;
     [PluginService] internal static ITextureProvider Textures { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
@@ -39,7 +41,6 @@ internal sealed class Services
     internal static SeStringBuilder ChatPrefix() => new SeStringBuilder()
         .AddUiForeground(1).AddText("[").AddUiForeground(35).AddText("S怪小助手").AddUiForegroundOff().AddText("] ");
 
-    internal static void PrintOutcome(string message, bool success) => Chat.Print(new SeStringBuilder()
-        .AddUiForeground(success ? (ushort)45 : (ushort)17)
-        .AddText($"[S怪小助手] {message}").AddUiForegroundOff().Build());
+    internal static void PrintOutcome(string message, ushort color) => Chat.Print(new SeStringBuilder()
+        .AddUiForeground($"[S怪小助手] {message}", color).Build());
 }

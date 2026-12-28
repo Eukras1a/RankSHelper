@@ -4,7 +4,8 @@ namespace RankSHelper;
 
 internal readonly record struct DiscardRule(uint Item, int StackSize)
 {
-    internal bool Matches(uint item, long quantity) => item != 0 && (Item == 0 || Item == item) && quantity >= StackSize;
+    internal bool MatchesItem(uint item) => item != 0 && (Item == 0 || Item == item);
+    internal bool Matches(uint item, long quantity) => MatchesItem(item) && quantity >= StackSize;
 }
 
 internal static class HuntRules
@@ -19,9 +20,23 @@ internal static class HuntRules
         return JsonSerializer.Deserialize<Dictionary<uint, CounterRule>>(stream, JsonSerializerOptions.Web)!;
     }
 
+    internal static IEnumerable<uint> CounterTerritories => Rules.Keys;
     internal static ReadOnlySpan<uint> Targets(uint territory) => Rules.GetValueOrDefault(territory)?.Targets;
     internal static bool Tracks(uint territory) => Rules.ContainsKey(territory);
     internal static int MinionsRequired(uint territory) => Rules.GetValueOrDefault(territory)?.MinionsRequired ?? 0;
+
+    internal const uint WeeEa = 423;
+
+    // TerritoryType → Companion。南迪接受任意宠物，不参与自动切换。
+    internal static readonly IReadOnlyDictionary<uint, uint> RequiredPets = new Dictionary<uint, uint>
+    {
+        [397] = 148,   // 库尔札斯西部高地 · 皇家贝希摩斯宝宝
+        [614] = 215,   // 延夏 · 迷你亚历山大
+        [816] = 303,   // 伊尔美格 · 朱孔雀
+        [956] = 434,   // 迷津 · 小巨魔
+        [960] = WeeEa, // 天外天垓 · 小异亚
+        [1188] = 180,  // 克扎玛乌卡湿地 · 蓝闪蝶
+    }.AsReadOnly();
 
     // Keep in sync with Extra's CampingRule.UsesPoints and FateRule.NeedsPatrol.
     internal static bool RequiresSpawnPoints(uint territory) => territory switch

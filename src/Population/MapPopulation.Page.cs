@@ -9,7 +9,7 @@ internal sealed partial class MapPopulation
 {
     internal void Draw()
     {
-        UiWidgets.SectionHeader("地图人数探测", "统计当前地图人数", FontAwesomeIcon.Users);
+        UiWidgets.SectionHeader("地图人数探测", FontAwesomeIcon.Users);
 
         var zone = Services.CurrentZone;
         if (zone.World == 0)
@@ -78,8 +78,7 @@ internal sealed partial class MapPopulation
         }
 
         UiWidgets.BeginCard("pop_scanner", accentLeft: Running ? UiTheme.Aether : UiTheme.BorderSubtle);
-        ImGui.TextColored(UiTheme.TextPrimary, "全图玩家搜索统计");
-        ImGui.TextColored(UiTheme.TextMuted, "自动统计当前地图人数");
+        ImGui.TextColored(UiTheme.TextPrimary, "当前地图人数统计");
         ImGui.Spacing();
 
         var (fg, bg) = state switch

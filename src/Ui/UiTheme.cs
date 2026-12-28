@@ -9,7 +9,8 @@ namespace RankSHelper.Ui;
 internal static class UiTheme
 {
     // Eorzean Obsidian & Aetheric Gold Palette
-    internal static readonly Vector4 BgWindow = Hex(0x111319, 0.97f);
+    internal const uint WindowRgb = 0x111319;
+    internal static readonly Vector4 BgWindow = Hex(WindowRgb, 0.97f);
     internal static readonly Vector4 BgSidebar = Hex(0x0C0E13, 0.98f);
     internal static readonly Vector4 BgHeader = Hex(0x0E1017, 0.98f);
     internal static readonly Vector4 BgCard = Hex(0x181C26, 0.96f);
@@ -41,6 +42,8 @@ internal static class UiTheme
 
     internal static readonly Vector4 TextPrimary = Hex(0xEEF2F8, 1.00f);
     internal static readonly Vector4 TextWhite = Vector4.One;
+    internal static readonly Vector4 CounterText = Hex(0xEEF5F7);
+    internal static readonly Vector4 CounterShadow = Hex(0x000000);
     internal static readonly Vector4 TextSecondary = Hex(0x9BA5B8, 1.00f);
     internal static readonly Vector4 TextMuted = Hex(0x667085, 1.00f);
 
@@ -71,7 +74,7 @@ internal static class UiTheme
         return pluginIcon;
     }
 
-    internal static IDisposable PushTheme(float windowPadding = 0f, float windowBgAlpha = -1f)
+    internal static CompositeDisposable PushTheme(float windowPadding = 0f, float windowBgAlpha = -1f)
     {
         var s = Scale;
         var bg = windowBgAlpha >= 0f ? BgWindow with { W = windowBgAlpha } : BgWindow;

@@ -4,7 +4,7 @@ internal enum CounterConnectionState { WaitingForLogin, Connecting, Connected, D
 
 internal sealed partial class CounterSync(Configuration config, KillCounter local, Uri endpoint, string token, HuntQuery query, CounterMessages messages) : IDisposable
 {
-    private sealed record PendingFinish(long Epoch, KillCounter.Session? Submitted, long At);
+    private sealed record PendingFinish(long Epoch, KillCounter.Session? Submitted, long At, bool Automatic = false);
     private readonly Dictionary<Zone, RoundBoundary> boundaries = [];
     private readonly Dictionary<Zone, long> localAttemptEnds = [];
     private readonly Dictionary<Zone, (uint Id, long At)> recentSpawns = [];
@@ -131,6 +131,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
 
     private void Disconnect(CounterConnectionState state, bool drain = false)
     {
+        CancelAutoFailure();
         if (drain && Ready && socket != null)
         {
             FlushCounts();
@@ -170,6 +171,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         Field.Visit(default);
         ResetView();
         localAttemptEnds.Clear();
+        reportedAttempts.Clear();
         pending.Clear();
         offlineFailures.Clear();
         locallyCounted.Clear();

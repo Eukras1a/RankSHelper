@@ -7,22 +7,35 @@ internal sealed class CounterMessages(HuntCatalog catalog, Configuration config,
     internal void Brief(CounterNotice notice)
     {
         var zone = notice.Zone;
+        var color = notice.Outcome switch
+        {
+            "spawned" => config.SpawnedBriefColor,
+            "failed" => config.FailedBriefColor,
+            _ => (ushort)17, // 提前操作提醒保留原色。
+        };
         Services.PrintOutcome(CounterDetail.Brief(notice, catalog.WorldName(zone.World),
-            catalog.ZoneName(zone.Territory), catalog.ForTerritory(zone.Territory)?.Name), notice.Outcome == "spawned");
+            catalog.ZoneName(zone.Territory), catalog.ForTerritory(zone.Territory)?.Name), color);
     }
 
-    internal void Detail(CounterRound row, string character)
+    internal void Detail(CounterRound row, string character, KeyValuePair<uint, long>[] localDiscards)
     {
         if (row.Ended == null || row.Outcome is not ("spawned" or "failed")) return;
         var territory = row.Zone.Territory;
         var detail = CounterDetail.Format(row, catalog.WorldName(row.Zone.World), catalog.ZoneName(territory),
-            catalog.ForTerritory(territory)?.Name, HuntRules.IsKillTerritory(territory) ? catalog.NpcName : catalog.ItemName);
+            catalog.ForTerritory(territory)?.Name, HuntRules.IsKillTerritory(territory) ? catalog.NpcName : catalog.ItemName,
+            character, localDiscards);
         var bodyColor = row.Outcome == "failed" ? config.FailedMessageColor : config.SpawnedMessageColor;
         var message = Services.ChatPrefix();
         foreach (var (tone, text) in detail.Parts)
         {
-            if (tone == CounterDetail.Tone.Normal) message.AddText(text);
-            else message.AddUiForeground(text, tone == CounterDetail.Tone.Body ? bodyColor : config.HighlightColor);
+            var color = tone switch
+            {
+                CounterDetail.Tone.Body => bodyColor,
+                CounterDetail.Tone.Highlight => config.HighlightColor,
+                _ => config.DetailTextColor,
+            };
+            if (color == 0) message.AddText(text);
+            else message.AddUiForeground(text, color);
         }
 
         if (config.AutoCopyDetails)

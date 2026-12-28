@@ -10,6 +10,7 @@ internal sealed partial class CounterSync
 
     private void PruneDiscards(long oldest)
     {
+        if (config.LochsDiscards.RemoveAll(e => e == null || e.At < oldest) > 0) InvalidateDiscardItems();
         if (config.PendingDiscards.RemoveAll(ev =>
         {
             if (ev == null) return true;
@@ -66,9 +67,9 @@ internal sealed partial class CounterSync
         local.Record(zone, item);
     }
 
-    internal void RecordDiscard(Zone zone, int quantity, bool fromMenu)
+    internal void RecordDiscard(Zone zone, uint item, int quantity, bool fromMenu)
     {
-        if (HuntRules.DiscardFor(zone.Territory) is not { } rule) return;
+        if (HuntRules.DiscardFor(zone.Territory) is not { } rule || !rule.Matches(item, quantity)) return;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var timing = query.Timing(zone, forCounter: !fromMenu);
         var window = KnownWindow(zone, timing.Window);
@@ -90,8 +91,7 @@ internal sealed partial class CounterSync
         }
         var player = Services.Character;
         if (player.Length == 0 || ClosedCycle(CountCutoff(zone), now, window ?? timing.Window)) return;
-        config.PendingDiscards.Add(new(Guid.NewGuid().ToString("N"), player, zone, now, window));
-        OutboxChanged();
+        QueueDiscard(new(Guid.NewGuid().ToString("N"), player, zone, now, window), item);
     }
 
     private long LastSpawned(Zone zone) => boundaries.GetValueOrDefault(zone) is { } b

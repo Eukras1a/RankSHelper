@@ -12,6 +12,8 @@ internal sealed partial class CounterSync
     {
         if (now < nextCountCheck) return;
         nextCountCheck = now.AddSeconds(1);
+        if (Active.Count == 0 && checkingCounts.Count == 0 && local.Sessions.Count == 0 &&
+            pending.Count == 0 && offlineFailures.Count == 0) return;
         foreach (var zone in Active.Keys.Concat(checkingCounts.Keys).Concat(local.Sessions.Keys)
             .Concat(pending.Keys).Concat(offlineFailures.Keys)
             .Where(z => z.World == world && HuntRules.UsesCountWindow(z.Territory)).Distinct().ToArray())

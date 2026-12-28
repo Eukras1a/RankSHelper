@@ -8,6 +8,9 @@ internal sealed class SpawnPresence
     private Zone current;
     private long entered, signal;
 
+    // 进图气息也要阻止自动报寄，播报资格仍由 Recent 单独判断。
+    internal long LastSignal => signal;
+
     internal bool Visit(Zone zone, long now)
     {
         if (current == zone) return false;

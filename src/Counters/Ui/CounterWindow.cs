@@ -6,10 +6,10 @@ using RankSHelper.Ui;
 
 namespace RankSHelper;
 
-internal sealed class CounterWindow(Configuration config, CounterSync sync, HuntCatalog catalog)
+internal sealed class CounterWindow(Configuration config, CounterSync sync, HuntCatalog catalog, CounterFont font)
     : Window("计数窗口###RankSHelperCounter")
 {
-    internal CounterWidgets Widgets { get; } = new(sync, catalog);
+    internal CounterWidgets Widgets { get; } = new(sync, catalog, config, font);
     private IDisposable? themeScope;
     private Zone timingZone;
     private HuntTiming timing;
@@ -46,10 +46,9 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
 
     public override void PreDraw()
     {
-        Flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoResize |
-            ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        if (config.CounterLocked) Flags |= ImGuiWindowFlags.NoMove;
-        themeScope = UiTheme.PushTheme(windowPadding: UiTheme.Px(config.CounterCompact ? 4f : 8f), windowBgAlpha: 0f);
+        var style = config.CounterAppearance;
+        themeScope = OverlayStyle.Prepare(this, style, new Vector2(80 + 150 * style.FontScale, 100),
+            UiTheme.Px(4f), config.CounterLocked);
     }
 
     public override void PostDraw()
@@ -60,6 +59,8 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
 
     public override void Draw()
     {
+        OverlayStyle.Apply(config, config.CounterAppearance);
+        using var fontScope = Widgets.Font.Push();
         var zone = Services.CurrentZone;
         DrawHudHeader(zone);
         Widgets.DrawCurrent(zone, hud: true);
@@ -69,37 +70,42 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
     {
         DrawHudActions(zone);
 
-        var location = Widgets.Location(zone);
+        var location = Widgets.Location(zone, hud: true);
         var pos = ImGui.GetCursorScreenPos();
         var size = ImGui.CalcTextSize(location);
-        var dotWidth = config.CounterCompact ? 0f : UiTheme.Px(14f);
+        var dotWidth = UiTheme.Px(14f);
         var draw = ImGui.GetWindowDrawList();
-        ImGui.InvisibleButton("##hud_header_drag", new Vector2(size.X + dotWidth, size.Y));
+        var style = config.CounterAppearance;
         var (dotColor, _, connection) = UiWidgets.ConnectionStyle(sync.ConnectionState);
-        if (!config.CounterCompact)
-            draw.AddCircleFilled(pos + new Vector2(dotWidth * 0.4f, size.Y * 0.5f), UiTheme.Px(3f), UiTheme.U32(dotColor));
-        var textPos = pos + new Vector2(dotWidth, 0f);
-        draw.AddText(textPos + new Vector2(UiTheme.Px(1f)), UiTheme.U32(UiTheme.BgWindow), location);
-        draw.AddText(textPos, UiTheme.U32(UiTheme.TextWhite), location);
+        ImGui.InvisibleButton("##hud_header_drag", new Vector2(size.X + dotWidth, size.Y));
+        draw.AddCircleFilled(pos + new Vector2(dotWidth * 0.4f, size.Y * 0.5f), UiTheme.Px(3f), UiTheme.U32(dotColor));
+        draw.AddLabel(pos + new Vector2(dotWidth, 0f), style.CounterPrimary, location, style);
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip($"{connection}\n{(config.CounterLocked ? "悬浮窗已锁定" : "拖动服务器或地图名称可移动悬浮窗")}");
+        {
+            if (sync.CanSync(zone) && sync.DisplayedShared(zone) == null && sync.DisplayedLocal(zone) != null)
+                connection += " · 等待同步";
+            CounterWidgets.Tooltip($"{connection}\n{(config.CounterLocked ? "悬浮窗已锁定" : "拖动服务器或地图名称可移动悬浮窗")}");
+        }
         if (!config.CounterLocked && ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
             ImGui.SetWindowPos(ImGui.GetWindowPos() + ImGui.GetIO().MouseDelta);
     }
 
     private void DrawHudActions(Zone zone)
     {
+        var style = config.CounterAppearance;
         var height = Math.Max(UiTheme.Px(28f), ImGui.GetTextLineHeight() + UiTheme.Px(8f));
         if (HuntRules.CanReportFailure(zone.Territory))
         {
             var reason = sync.FailureUnavailable(zone);
             const string label = "寄了点我";
-            var buttonSize = new Vector2(ImGui.CalcTextSize(label).X + UiTheme.Px(40f), height);
+            var iconWidth = Math.Max(UiTheme.Px(14f), ImGui.GetFontSize());
+            var buttonSize = new Vector2(ImGui.CalcTextSize(label).X + UiTheme.Px(26f) + iconWidth, height);
             if (UiWidgets.ActionButton("##hud_report_failure", label, FontAwesomeIcon.SkullCrossbones,
-                    ButtonVariant.DangerOutline, buttonSize, disabled: reason != null, labelColor: UiTheme.Danger))
+                    ButtonVariant.DangerOutline, buttonSize, disabled: reason != null, labelColor: UiTheme.Danger,
+                    iconWidth: iconWidth, textStyle: style))
                 sync.ReportFailure();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(reason ?? CounterWidgets.ReportHint(zone));
+                CounterWidgets.Tooltip(reason ?? CounterWidgets.ReportHint(zone));
             ImGui.SameLine();
         }
 
@@ -108,7 +114,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         var pos = ImGui.GetCursorScreenPos();
         var clicked = ImGui.InvisibleButton("##hud_lock_toggle", new Vector2(size.X, height));
         var textY = MathF.Floor((height - size.Y) * 0.5f);
-        ImGui.GetWindowDrawList().AddText(pos + new Vector2(0f, textY), UiTheme.U32(UiTheme.TextSecondary), lockLabel);
+        ImGui.GetWindowDrawList().AddLabel(pos + new Vector2(0f, textY), style.CounterSecondary, lockLabel, style);
         if (clicked)
         {
             config.CounterLocked = !config.CounterLocked;

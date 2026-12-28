@@ -32,7 +32,7 @@ internal sealed partial class CounterSync
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if (now < window.Open) return "当前分线不可触发。";
             if (SeenSince(zone, window.Open)) return "本线已触发狭缝。";
-            if (boundaries.GetValueOrDefault(zone) is { Outcome: "failed" } last && now - last.Ended < 15_000)
+            if (RecentMinionFailure(zone, now))
                 return "本线已报告过触发失败，请稍后再试。";
         }
         else if (discards > 0)
@@ -66,19 +66,30 @@ internal sealed partial class CounterSync
     private bool SeenSince(Zone zone, long open) => recentSpawns.GetValueOrDefault(zone).At >= open ||
         config.PendingSightings.Exists(s => s.Zone == zone && s.Player == character && s.At >= open);
 
+    private bool RecentMinionFailure(Zone zone, long now) =>
+        boundaries.GetValueOrDefault(zone) is { Outcome: "failed" } last && now - last.Ended < 15_000;
+
     internal void ReportFailure()
     {
         var zone = Services.CurrentZone;
         var minions = HuntRules.MinionsRequired(zone.Territory) > 0;
         if (minions && zone == Field.Zone && !CounterMonitor.Loading) Field.ScanMinions(RefreshTiming(zone));
         if (FailureUnavailable(zone) is { } reason) { Services.Print(reason); return; }
+        SubmitFailure(zone);
+    }
+
+    private void SubmitFailure(Zone zone, HuntTiming? automaticTiming = null)
+    {
+        CancelAutoFailure();
         nextFailureReport = DateTime.UtcNow.AddSeconds(15);
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (minions)
+        if (HuntRules.MinionsRequired(zone.Territory) > 0)
         {
-            // 人数只在点击当下有效，断线不补发，也不创建个人计数。
+            // 人数只在现场扫描当下有效，断线不补发，也不创建个人计数。
+            var window = KnownWindow(zone, Field.Timing.Window)!;
+            reportedAttempts[zone] = window.Open;
             socket!.Send(new { type = "MinionFailure", zone, epoch = Epoch(zone), at = now,
-                nearby = Field.Nearby, window = KnownWindow(zone, Field.Timing.Window) });
+                nearby = Field.Nearby, window });
             return;
         }
         // 舍弃事件已逐笔上报，收到分轮回执后再按事件时间划分本机记录。
@@ -88,9 +99,10 @@ internal sealed partial class CounterSync
         if (Ready)
         {
             // Counts received while this report is in flight belong to the next attempt.
-            var finish = new PendingFinish(Epoch(zone), submitted, now);
+            if (Active.TryGetValue(zone, out var row)) reportedAttempts[zone] = row.Id;
+            var finish = new PendingFinish(Epoch(zone), submitted, now, Automatic: automaticTiming.HasValue);
             pending[zone] = finish;
-            SendFinish(zone, finish);
+            SendFinish(zone, finish, automaticTiming);
         }
         else if (submitted != null)
         {
@@ -123,13 +135,13 @@ internal sealed partial class CounterSync
             messages.Brief(new(row.Id, row.Zone, outcome, row.Probability));
             return;
         }
-        messages.Detail(attempt, character);
+        messages.Detail(attempt, character, LocalDiscardItems(attempt.Zone, attempt));
     }
 
-    private void SendFinish(Zone zone, PendingFinish finish)
+    private void SendFinish(Zone zone, PendingFinish finish, HuntTiming? observed = null)
     {
         var discard = HuntRules.DiscardsRequired(zone.Territory) > 0;
-        var timing = discard ? new HuntTiming(true, Active[zone].Window) : query.Timing(zone);
+        var timing = discard ? new HuntTiming(true, Active[zone].Window) : observed ?? query.Timing(zone);
         if (!timing.Ready || sentFinishes.Contains(zone)) return;
         if (!discard)
         {

@@ -18,11 +18,11 @@ internal sealed class HuntCatalog
 {
     private readonly Dictionary<uint, Hunt> byTerritory = [];
     private readonly Dictionary<uint, GameWorld> worldsById;
-    private readonly Dictionary<uint, string> zoneNames = [], npcNames = [], itemNames = [];
+    private readonly Dictionary<uint, string> zoneNames = [], npcNames = [], itemNames = [], petNames = [];
     private readonly Dictionary<uint, GameMap?> maps = [];
     private readonly Dictionary<string, string> cnCenters = [];
     internal Hunt[] Hunts { get; }
-    private GameWorld[] Worlds { get; }
+    internal IReadOnlyList<GameWorld> Worlds { get; }
 
     internal HuntCatalog()
     {
@@ -75,6 +75,8 @@ internal sealed class HuntCatalog
     }
     internal string ZoneName(uint id) => Cached(zoneNames, id, static key => Services.Data.GetExcelSheet<TerritoryType>()
         .GetRowOrDefault(key)?.PlaceName.ValueNullable?.Name.ExtractText() ?? key.ToString());
+    internal string PetName(uint id) => Cached(petNames, id, static key => Services.Data.GetExcelSheet<Companion>()
+        .GetRowOrDefault(key)?.Singular.ToString() ?? "未知宠物");
     internal string NpcName(uint id) => Cached(npcNames, id, static key => Services.Data.GetExcelSheet<BNpcName>()
         .GetRowOrDefault(key)?.Singular.ExtractText() ?? key.ToString());
     internal string ItemName(uint id) => Cached(itemNames, id, static key => Services.Data.GetExcelSheet<Item>()
