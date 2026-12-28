@@ -143,7 +143,7 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         sentFinishes.Clear();
         sentDiscards.Clear();
         stagedDiscards.Clear();
-        supportsPendingWindow = supportsDiscardFailure = supportsMinionFailure = supportsSilentSightings = false;
+        supportsPendingWindow = supportsDiscardFailure = supportsMinionFailure = supportsMinionCall = supportsSilentSightings = false;
         supportsScopedDetails = supportsEarlyActions = supportsUntimedDiscards = false;
         supportsKillWindows = supportsGatherWindows = false;
         SupportsCraftCounts = false;

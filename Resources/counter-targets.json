@@ -1,8 +1,8 @@
 {
-  "134": { "targets": [7760], "gathersRequired": 1 },
-  "138": { "targets": [7593], "gathersRequired": 1 },
-  "140": { "targets": [7714], "gathersRequired": 1 },
-  "154": { "targets": [7695], "gathersRequired": 1 },
+  "134": { "targets": [7760], "gathersRequired": 1, "disableFailure": true },
+  "138": { "targets": [7593], "gathersRequired": 1, "disableFailure": true },
+  "140": { "targets": [7714], "gathersRequired": 1, "disableFailure": true },
+  "154": { "targets": [7695], "gathersRequired": 1, "disableFailure": true },
   "400": { "targets": [12536, 12634], "gathersRequired": 1 },
   "814": { "targets": [27759], "gathersRequired": 50 },
   "147": { "targets": [113], "killsPerTarget": 100 },

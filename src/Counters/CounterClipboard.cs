@@ -121,15 +121,12 @@ internal sealed class CounterDetail
 
 internal sealed class CounterClipboard
 {
-    // 离线结算
+    // 本地结算和服务端回执的 ID 可能不同，按角色、地点、结算时间和结果去重。
     private readonly Dictionary<Zone, (string Player, long Ended, string Outcome)> last = [];
 
     internal bool TryCopy(CounterRound row, string player, Func<string> getText, Action<string> write)
     {
         if (row.Ended is not { } ended || row.Outcome is not ("failed" or "spawned")) return false;
-        var territory = row.Zone.Territory;
-        if (!HuntRules.IsKillTerritory(territory) &&
-            (row.Outcome != "spawned" || HuntRules.DiscardFor(territory) == null)) return false;
         var key = (player, ended, row.Outcome);
         if (last.GetValueOrDefault(row.Zone) == key || !CounterDetail.Participated(row, player)) return false;
         write(getText());

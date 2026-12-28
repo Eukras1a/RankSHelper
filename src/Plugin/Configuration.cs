@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Configuration;
+using Dalamud.Game.Text;
 using RankSHelper.Ui;
 
 namespace RankSHelper;
@@ -27,6 +28,16 @@ public sealed class Configuration : IPluginConfiguration
     public OverlayAppearance TimerAppearance { get; set; } = new() { Opacity = 97 };
     public bool AutoCopyDetails { get; set; } = true;
     public bool AutoReportFailure { get; set; }
+    public XivChatType NoticeChannel
+    {
+        get;
+        set => field = NoticeChannels.Options.ContainsKey(value) ? value : XivChatType.None;
+    }
+    public BriefKind BriefFilter
+    {
+        get;
+        set => field = (value & ~BriefKind.All) == 0 ? value : BriefKind.All;
+    } = BriefKind.All;
     public ushort SpawnedMessageColor { get; set; } = DefaultSpawnedMessageColor;
     public ushort FailedMessageColor { get; set; } = DefaultFailedMessageColor;
     public ushort DetailTextColor { get; set; } = DefaultDetailTextColor;
@@ -63,6 +74,27 @@ public sealed class Configuration : IPluginConfiguration
         Services.Plugin.SavePluginConfig(this);
         dirty = false;
         nextSave = DateTime.UtcNow.AddSeconds(1);
+    }
+}
+
+internal static class NoticeChannels
+{
+    internal static readonly Dictionary<XivChatType, string> Options = new()
+    {
+        [XivChatType.None] = "卫月默认", [XivChatType.Echo] = "默语", [XivChatType.SystemMessage] = "系统消息",
+        [XivChatType.Notice] = "通知", [XivChatType.Urgent] = "紧急通知", [XivChatType.Alarm] = "闹钟",
+        [XivChatType.Say] = "说话", [XivChatType.Shout] = "喊话", [XivChatType.Yell] = "呼喊",
+        [XivChatType.TellIncoming] = "悄悄话", [XivChatType.Party] = "小队", [XivChatType.CrossParty] = "跨服小队",
+        [XivChatType.Alliance] = "团队", [XivChatType.FreeCompany] = "部队", [XivChatType.NoviceNetwork] = "新人",
+        [XivChatType.PvPTeam] = "战队",
+    };
+
+    static NoticeChannels()
+    {
+        for (ushort i = 0; i < 8; i++) Options.Add(XivChatType.Ls1 + i, $"通讯贝 {i + 1}");
+        // 跨服贝 1 的频道编号与 2–8 不连续。
+        Options.Add(XivChatType.CrossLinkShell1, "跨服贝 1");
+        for (ushort i = 0; i < 7; i++) Options.Add(XivChatType.CrossLinkShell2 + i, $"跨服贝 {i + 2}");
     }
 }
 

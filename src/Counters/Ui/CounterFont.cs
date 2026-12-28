@@ -31,7 +31,7 @@ internal sealed class CounterFont : IDisposable
     internal static CounterFont Create(IUiBuilder ui, HuntCatalog catalog, IEnumerable<uint>? discardItems)
     {
         var glyphs = new FluentGlyphRangeBuilder().With(' ', '~')
-            .With("寄了点我锁定解线·—小异亚人开始于预览鱼粉");
+            .With("寄了点我摇人锁定解线·—小异亚开始于预览鱼粉");
         foreach (var world in catalog.Worlds) glyphs.With(world.Name);
         foreach (var territory in HuntRules.CounterTerritories)
         {

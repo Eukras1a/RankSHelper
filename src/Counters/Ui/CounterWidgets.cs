@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Interface.ManagedFontAtlas;
 using RankSHelper.Ui;
 
@@ -17,8 +18,41 @@ internal sealed class CounterWidgets(CounterSync sync, HuntCatalog catalog, Conf
         ImGui.SetTooltip(text);
     }
 
-    internal static string ReportHint(Zone zone) => HuntRules.MinionsRequired(zone.Territory) > 0
-        ? "报告本线狭缝触发失败，仅发送简讯" : "报告本线本轮失败，本周期继续累计";
+    internal void DrawReportButton(Zone zone, float? hudHeight = null)
+    {
+        var required = HuntRules.MinionsRequired(zone.Territory);
+        var call = required > 0 && (sync.Field.Zone != zone || sync.Field.Nearby < required);
+        var reason = call ? sync.MinionUnavailable(zone, call: true) : sync.FailureUnavailable(zone);
+        var seconds = call ? sync.MinionCallSeconds : 0;
+        var label = !call ? "寄了点我" : seconds > 0 ? $"摇人 {seconds}s" : "摇人";
+        var icon = call ? FontAwesomeIcon.Users : FontAwesomeIcon.SkullCrossbones;
+        var variant = call ? ButtonVariant.Primary : ButtonVariant.Danger;
+        Vector2? size = null;
+        float? iconWidth = null;
+        Vector4? color = null;
+        if (hudHeight is { } height)
+        {
+            iconWidth = Math.Max(UiTheme.Px(14f), ImGui.GetFontSize());
+            size = new Vector2(ImGui.CalcTextSize(call ? "摇人 30s" : label).X + UiTheme.Px(26f) + iconWidth.Value, height);
+            color = call ? UiTheme.Aether : UiTheme.Danger;
+            variant = call ? ButtonVariant.Secondary : ButtonVariant.DangerOutline;
+        }
+        else if (reason != null) variant = ButtonVariant.Secondary;
+
+        // 两个动作使用不同的控件 ID，按下和松开之间人数变化时不执行另一个动作。
+        if (UiWidgets.ActionButton(call ? "##minion_call" : "##report_failure", label, icon, variant,
+                size, disabled: reason != null, labelColor: color, iconWidth: iconWidth,
+                textStyle: hudHeight.HasValue ? config.CounterAppearance : null))
+        {
+            if (call) sync.CallMinions(zone);
+            else sync.ReportFailure();
+        }
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
+        var hint = reason ?? (call ? $"向全服发送本线地图和 {FieldCounters.Radius} 米内携带小异亚的人数，所有人共享 30 秒冷却。"
+            : required > 0 ? "报告本线狭缝触发失败，仅发送简讯" : "报告本线本轮失败，本周期继续累计");
+        if (hudHeight.HasValue) Tooltip(hint);
+        else ImGui.SetTooltip(hint);
+    }
 
     internal void DrawCurrent(Zone zone, bool hud)
     {

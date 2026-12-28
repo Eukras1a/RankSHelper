@@ -47,6 +47,7 @@ public sealed class Plugin : IDalamudPlugin
         counterFont = CounterFont.Create(pi.UiBuilder, catalog, config.DiscardItems);
         var overlay = new CounterWindow(config, sync, catalog, counterFont);
         monitor = new(catalog, sync, overlay) { ExtraBusy = ipc.IsExtraBusy };
+        query.EntryFailure = monitor.EntryFailure;
         discardMenu = new(monitor, config) { ExtraBusy = ipc.IsExtraBusy };
         pets = new(config, ipc.IsExtraBusy);
         ipc.RegisterAutomation(discardMenu, pets);
@@ -136,6 +137,7 @@ public sealed class Plugin : IDalamudPlugin
         Services.Plugin.UiBuilder.OpenMainUi -= main.ToggleMain;
         Services.Plugin.UiBuilder.OpenConfigUi -= main.ToggleMain;
         mapCommands.Dispose();
+        Services.EntryFormat.Dispose();
         foreach (var name in commands) Services.Commands.RemoveHandler(name);
         counter.CountChanged -= monitor.OnCount;
         sync.CounterUpdated -= monitor.RefreshCounter;

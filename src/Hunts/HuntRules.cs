@@ -11,7 +11,7 @@ internal readonly record struct DiscardRule(uint Item, int StackSize)
 internal static class HuntRules
 {
     private sealed record CounterRule(uint[] Targets, int DiscardSize, int KillsPerTarget, int GathersRequired,
-        int DiscardsRequired, int MinionsRequired, bool Craft);
+        int DiscardsRequired, int MinionsRequired, bool Craft, bool DisableFailure);
     private static readonly Dictionary<uint, CounterRule> Rules = LoadRules();
 
     private static Dictionary<uint, CounterRule> LoadRules()
@@ -58,7 +58,8 @@ internal static class HuntRules
         IsKillTerritory(territory) || GathersRequired(territory) > 0 || IsCraftTerritory(territory);
     internal static int DiscardsRequired(uint territory) => Rules.GetValueOrDefault(territory)?.DiscardsRequired ?? 0;
     internal static bool CanReportFailure(uint territory) =>
-        IsKillTerritory(territory) || GathersRequired(territory) > 0 || DiscardsRequired(territory) > 0 || MinionsRequired(territory) > 0;
+        Rules.GetValueOrDefault(territory) is { DisableFailure: false } rule &&
+        (rule.KillsPerTarget > 0 || rule.GathersRequired > 0 || rule.DiscardsRequired > 0 || rule.MinionsRequired > 0);
 
     internal static DiscardRule? DiscardFor(uint territory) =>
         Rules.GetValueOrDefault(territory) is { DiscardSize: > 0 } rule ? new(rule.Targets[0], rule.DiscardSize) : null;

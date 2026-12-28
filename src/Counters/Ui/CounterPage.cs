@@ -31,11 +31,7 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
             if (HuntRules.CanReportFailure(zone.Territory))
             {
                 ImGui.Spacing();
-                var reason = sync.FailureUnavailable(zone);
-                if (UiWidgets.ActionButton("##tab_fail", "寄了点我", FontAwesomeIcon.SkullCrossbones, reason == null ? ButtonVariant.Danger : ButtonVariant.Secondary, disabled: reason != null))
-                    sync.ReportFailure();
-                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason ?? CounterWidgets.ReportHint(zone));
+                widgets.DrawReportButton(zone);
             }
             UiWidgets.EndCard();
             ImGui.Spacing();
@@ -50,6 +46,8 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
         DrawAutoCopy();
         ImGui.Spacing();
         DrawAutoFailure();
+        ImGui.Spacing();
+        DrawMessageChoices();
         UiWidgets.EndCard();
         ImGui.Spacing();
 
@@ -140,6 +138,77 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
             config.AutoReportFailure = enabled;
             config.Save();
         }
+    }
+
+    private void DrawMessageChoices()
+    {
+        var gap = UiTheme.Px(16f);
+        var half = (UiWidgets.AvailWidth - gap) * 0.5f;
+        DrawNoticeChannel(half);
+        ImGui.SameLine(0f, gap);
+        DrawBriefFilter(half);
+    }
+
+    private void DrawNoticeChannel(float width)
+    {
+        if (!BeginMessageChoice("推送频道", "##notice_channel", width, NoticeChannels.Options[config.NoticeChannel])) return;
+        foreach (var (channel, name) in NoticeChannels.Options)
+        {
+            var selected = channel == config.NoticeChannel;
+            if (ImGui.Selectable(name, selected) && !selected)
+            {
+                config.NoticeChannel = channel;
+                config.Save();
+            }
+            if (selected) ImGui.SetItemDefaultFocus();
+        }
+        ImGui.EndCombo();
+    }
+
+    private static readonly (BriefKind Kind, string Name)[] BriefOptions =
+    [
+        (BriefKind.Spawned, "成功"), (BriefKind.Failed, "寄了"), (BriefKind.Early, "猪猪"), (BriefKind.MinionCall, "摇人"),
+    ];
+
+    private void DrawBriefFilter(float width)
+    {
+        var filter = config.BriefFilter;
+        var preview = filter switch
+        {
+            BriefKind.All => "全部",
+            BriefKind.None => "无",
+            _ => string.Join("、", BriefOptions.Where(option => (filter & option.Kind) != 0).Select(option => option.Name)),
+        };
+        if (!BeginMessageChoice("简讯筛选", "##brief_filter", width, preview, BitOperations.PopCount((uint)filter))) return;
+        if (ImGui.SmallButton("全部")) filter = BriefKind.All;
+        ImGui.SameLine();
+        if (ImGui.SmallButton("无")) filter = BriefKind.None;
+        ImGui.Separator();
+        foreach (var (kind, name) in BriefOptions)
+        {
+            var selected = (filter & kind) != 0;
+            if (ImGui.Checkbox(name, ref selected)) filter ^= kind;
+            if (kind == BriefKind.Early && ImGui.IsItemHovered()) ImGui.SetTooltip("S 怪不可触发时提前舍弃物品或制作牛排的提醒。");
+        }
+        ImGui.EndCombo();
+        if (filter == config.BriefFilter) return;
+        config.BriefFilter = filter;
+        config.Save();
+    }
+
+    private static bool BeginMessageChoice(string label, string id, float width, string preview, int selectedCount = 0)
+    {
+        var right = ImGui.GetCursorPosX() + width;
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextColored(UiTheme.TextPrimary, label);
+        ImGui.SameLine();
+        var available = Math.Max(1f, right - ImGui.GetCursorPosX());
+        var compact = ImGui.CalcTextSize(preview).X + ImGui.GetFrameHeight() + ImGui.GetStyle().FramePadding.X * 2 > available;
+        var display = compact && selectedCount > 1 ? $"{selectedCount} 项" : preview;
+        ImGui.SetNextItemWidth(available);
+        if (ImGui.BeginCombo(id, display)) return true;
+        if (compact && ImGui.IsItemHovered()) ImGui.SetTooltip(preview);
+        return false;
     }
 
     private void DrawMessageSettings()

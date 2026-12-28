@@ -71,6 +71,8 @@ internal sealed class PullTimer(Configuration config)
         if ((!config.TimerFromChat && !config.TimerChatTime) || message.IsHandled ||
             message.LogKind is not (XivChatType.Shout or XivChatType.Yell)) return;
         var text = message.OriginalMessage.ExtractText();
+        // 本机提示也可以显示在喊话、呼喊频道，里面的 ET 不属于开怪指令。
+        if (message.OriginalSender.IsEmpty && text.StartsWith(CounterDetail.Prefix, StringComparison.Ordinal)) return;
         if (EtParser.FromChat(text) is not { } et) return;
         var ready = TryResolveZone();
         if (message.SourceKind == XivChatRelationKind.LocalPlayer && lastReminder?.Text == text &&

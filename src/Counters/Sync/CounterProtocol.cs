@@ -5,8 +5,23 @@ public sealed record DiscardSighting(string Id, string Player, Zone Zone, long A
 {
     public long? PresenceAt { get; init; }
 }
+[Flags]
+public enum BriefKind
+{
+    None = 0, Spawned = 1, Failed = 2, Early = 4, MinionCall = 8,
+    All = Spawned | Failed | Early | MinionCall,
+}
+
 internal sealed record CounterNotice(long Id, Zone Zone, string Outcome, int? Probability)
 {
+    internal BriefKind Kind => Outcome switch
+    {
+        "spawned" => BriefKind.Spawned,
+        "failed" => BriefKind.Failed,
+        "early" => BriefKind.Early,
+        _ => BriefKind.None,
+    };
+
     internal static CounterNotice? Early(Zone zone) =>
         zone.World != 0 && (HuntRules.DiscardFor(zone.Territory) != null || HuntRules.IsCraftTerritory(zone.Territory))
             ? new(0, zone with { Instance = 0 }, "early", null) : null;
@@ -35,9 +50,32 @@ internal sealed record EarlyAction(string EventId, Zone Zone, long At, string Ki
     }
 }
 
+internal sealed record MinionCallNotice(Zone Zone, int Nearby)
+{
+    internal const int CooldownMs = 30_000;
+
+    internal static MinionCallNotice? Read(CounterReply reply) =>
+        reply.Zone is { World: > 0 and <= 65535, Instance: <= 9 } zone &&
+        reply.Nearby is >= 0 and var nearby && nearby < HuntRules.MinionsRequired(zone.Territory)
+            ? new(zone, nearby) : null;
+
+    internal string Format(string world, string map)
+    {
+        var place = Zone.WithInstance($"{world}-{map}", Zone.Instance);
+        return $"狭缝摇人 · {place} - {Nearby}/{HuntRules.MinionsRequired(Zone.Territory)} 人";
+    }
+}
+
 internal sealed record RoundBoundary(Zone Zone, long Id, long Ended, string? Outcome = null, uint? SpawnId = null, long Spawned = 0)
 {
     public TriggerWindow? DeathWindow { get; init; }
+
+    internal string LastFailureText(string world, string map)
+    {
+        var place = Zone.WithInstance($"{world}-{map}", Zone.Instance);
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(Ended).ToLocalTime();
+        return $"{place} · 上次寄了 {time:MM-dd HH:mm:ss}";
+    }
 }
 internal sealed class CounterReply
 {
@@ -58,6 +96,9 @@ internal sealed class CounterReply
     public bool SupportsPendingWindow { get; init; }
     public bool SupportsDiscardFailure { get; init; }
     public bool SupportsMinionFailure { get; init; }
+    public bool SupportsMinionCall { get; init; }
+    public int? Nearby { get; init; }
+    public int? MinionCallCooldownMs { get; init; }
     public bool SupportsCraftCounts { get; init; }
     public bool SupportsEarlyActions { get; init; }
     public bool SupportsUntimedDiscards { get; init; }

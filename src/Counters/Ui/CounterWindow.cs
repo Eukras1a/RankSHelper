@@ -1,6 +1,5 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using RankSHelper.Ui;
 
@@ -96,16 +95,7 @@ internal sealed class CounterWindow(Configuration config, CounterSync sync, Hunt
         var height = Math.Max(UiTheme.Px(28f), ImGui.GetTextLineHeight() + UiTheme.Px(8f));
         if (HuntRules.CanReportFailure(zone.Territory))
         {
-            var reason = sync.FailureUnavailable(zone);
-            const string label = "寄了点我";
-            var iconWidth = Math.Max(UiTheme.Px(14f), ImGui.GetFontSize());
-            var buttonSize = new Vector2(ImGui.CalcTextSize(label).X + UiTheme.Px(26f) + iconWidth, height);
-            if (UiWidgets.ActionButton("##hud_report_failure", label, FontAwesomeIcon.SkullCrossbones,
-                    ButtonVariant.DangerOutline, buttonSize, disabled: reason != null, labelColor: UiTheme.Danger,
-                    iconWidth: iconWidth, textStyle: style))
-                sync.ReportFailure();
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                CounterWidgets.Tooltip(reason ?? CounterWidgets.ReportHint(zone));
+            Widgets.DrawReportButton(zone, height);
             ImGui.SameLine();
         }
 

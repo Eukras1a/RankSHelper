@@ -4,8 +4,15 @@ internal sealed class CounterMessages(HuntCatalog catalog, Configuration config,
 {
     private readonly CounterClipboard clipboard = new();
 
+    internal void MinionCall(MinionCallNotice call)
+    {
+        if ((config.BriefFilter & BriefKind.MinionCall) == 0) return;
+        Services.PrintNotice(config, call.Format(catalog.WorldName(call.Zone.World), catalog.ZoneName(call.Zone.Territory)));
+    }
+
     internal void Brief(CounterNotice notice)
     {
+        if ((config.BriefFilter & notice.Kind) == 0) return;
         var zone = notice.Zone;
         var color = notice.Outcome switch
         {
@@ -13,7 +20,7 @@ internal sealed class CounterMessages(HuntCatalog catalog, Configuration config,
             "failed" => config.FailedBriefColor,
             _ => (ushort)17, // 提前操作提醒保留原色。
         };
-        Services.PrintOutcome(CounterDetail.Brief(notice, catalog.WorldName(zone.World),
+        Services.PrintOutcome(config, CounterDetail.Brief(notice, catalog.WorldName(zone.World),
             catalog.ZoneName(zone.Territory), catalog.ForTerritory(zone.Territory)?.Name), color);
     }
 
@@ -51,6 +58,6 @@ internal sealed class CounterMessages(HuntCatalog catalog, Configuration config,
                 message.AddText("\n" + CounterDetail.CopyFailed);
             }
         }
-        Services.Chat.Print(message.Build());
+        Services.PrintNotice(config, message.Build());
     }
 }

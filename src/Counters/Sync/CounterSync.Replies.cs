@@ -26,6 +26,10 @@ internal sealed partial class CounterSync
             case "EarlyNotice" when supportsEarlyActions && reply.Zone is { } place && CounterNotice.Early(place) is { } early:
                 messages.Brief(early);
                 break;
+            case "MinionCallNotice" when supportsMinionCall && MinionCallNotice.Read(reply) is { } call:
+                SetMinionCallCooldown(reply.MinionCallCooldownMs ?? MinionCallNotice.CooldownMs);
+                messages.MinionCall(call);
+                break;
             case "Notice" when reply.Notice is { Outcome: "failed" or "spawned" } notice && !HuntRules.IsCraftTerritory(notice.Zone.Territory):
                 messages.Brief(notice);
                 break;
@@ -55,6 +59,10 @@ internal sealed partial class CounterSync
                     config.PendingSightings.Remove(seen);
                     OutboxChanged();
                 }
+                break;
+            case "Error" when supportsMinionCall && reply.MinionCallCooldownMs is { } remaining:
+                SetMinionCallCooldown(remaining);
+                Services.PrintNotice(config, reply.Message ?? "摇人请求未成功。");
                 break;
             case "Error":
                 if (reply.Zone is { } rejected)
@@ -161,6 +169,8 @@ internal sealed partial class CounterSync
         supportsPendingWindow = reply.SupportsPendingWindow;
         supportsDiscardFailure = reply.SupportsDiscardFailure;
         supportsMinionFailure = reply.SupportsMinionFailure;
+        supportsMinionCall = reply.SupportsMinionCall;
+        SetMinionCallCooldown(reply.MinionCallCooldownMs ?? 0);
         SupportsCraftCounts = reply.SupportsCraftCounts;
         supportsSilentSightings = reply.SupportsSilentSightings;
         supportsScopedDetails = reply.SupportsScopedDetails;

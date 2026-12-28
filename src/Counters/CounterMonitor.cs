@@ -38,6 +38,17 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
         if (zone == Services.CurrentZone) overlay.RefreshVisibility();
     }
 
+    internal (bool Ready, string? Text) EntryFailure(Zone zone, long entered, HuntStatus status)
+    {
+        if (!HuntRules.CanReportFailure(zone.Territory) || status.Seen > 0 ||
+            status.Window is not { Open: > 0 } current || current.Open > entered) return (true, null);
+        if (!sync.CanSync(zone)) return (false, null);
+        if (sync.LastFailure(zone, entered, current, status.DeathAt) is not { } last ||
+            sync.Field.Zone == zone && sync.Field.LastSeenAt >= current.Open || FindSpawn(zone) != 0)
+            return (true, null);
+        return (true, last.LastFailureText(catalog.WorldName(zone.World), catalog.ZoneName(zone.Territory)));
+    }
+
     internal void Update(Zone zone)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();

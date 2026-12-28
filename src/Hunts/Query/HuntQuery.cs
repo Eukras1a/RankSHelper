@@ -11,6 +11,7 @@ internal sealed partial class HuntQuery : IDisposable
 {
     private sealed record PointRequest(QueryKey Key, string World, CancellationToken Token,
         HuntStatus? EntryStatus = null, bool Refresh = false);
+    private sealed record EntryNotice(QueryKey Key, string World, HuntStatus Status, SpawnPoint[]? Points);
 
     private readonly Configuration config;
     private readonly HuntCatalog catalog;
@@ -24,6 +25,9 @@ internal sealed partial class HuntQuery : IDisposable
     private Zone previousZone;
     private QueryKey? pendingEntryStatus;
     private PointRequest? pendingEntryPoints;
+    private EntryNotice? pendingNotice;
+    private long enteredAt, entryDeadline;
+    internal Func<Zone, long, HuntStatus, (bool Ready, string? Text)>? EntryFailure { private get; set; }
     private int selectedHunt;
     private int selectedInstance;
     private uint selectedWorld;
@@ -60,6 +64,7 @@ internal sealed partial class HuntQuery : IDisposable
         if (Services.Condition[ConditionFlag.BetweenAreas] || Services.Condition[ConditionFlag.BetweenAreas51]) return;
         var zone = Services.Client.IsLoggedIn ? Services.CurrentZone : default;
         if (zone != previousZone) EnterZone(zone);
+        if (pendingNotice != null) PrintEntry(pendingNotice);
         var autoMapEnabled = config.ShowPointsOnZoneChange;
         if (!autoMapEnabled) map.CloseAutomatic();
 
@@ -97,7 +102,7 @@ internal sealed partial class HuntQuery : IDisposable
                 if (autoMapEnabled) map.OpenMap(entry.Key, entry.World, $"进图时 · {outlook.Phase}");
                 StartPoints(entry);
             }
-            else PrintEntry(entry.Key, entry.World, outlook);
+            else PrintEntry(new(entry.Key, entry.World, entryStatus, null));
         }
         if (pointsTask == null && map.IsOpen && map.Target is { } target && Environment.TickCount64 >= nextMapRead)
             StartPoints(new(target.Key, target.World, lifetime.Token, Refresh: true));
@@ -107,7 +112,7 @@ internal sealed partial class HuntQuery : IDisposable
     {
         if (request.EntryStatus is { } status)
         {
-            PrintEntry(request.Key, request.World, Evaluate(request.Key, status), points);
+            PrintEntry(new(request.Key, request.World, status, points));
             if (!autoMapEnabled || !map.IsOpen || map.Target != (request.Key, request.World)) return;
         }
 
@@ -128,6 +133,9 @@ internal sealed partial class HuntQuery : IDisposable
         visit.Dispose();
         visit = new();
         previousZone = zone;
+        enteredAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        entryDeadline = Environment.TickCount64 + 3000;
+        pendingNotice = null;
         pendingEntryStatus = null;
         pendingEntryPoints = null;
         map.CloseAutomatic();
@@ -149,35 +157,47 @@ internal sealed partial class HuntQuery : IDisposable
         if (row.Status is not { } status)
         {
             var location = Zone.WithInstance($"{row.World} · {catalog.ZoneName(key.Hunt.Territory)}", key.Instance);
-            Services.Print($"{location} · {key.Hunt.Name} · {row.Error ?? "熊站查询失败"}");
+            Services.PrintEntry(config, Services.ChatPrefix()
+                .AddText($"{location} · {key.Hunt.Name} · {row.Error ?? "熊站查询失败"}").Build());
             return;
         }
-        var outlook = Evaluate(key, status);
-        if (HuntRules.RequiresSpawnPoints(key.Hunt.Territory) && outlook.CanAttempt)
+        if (HuntRules.RequiresSpawnPoints(key.Hunt.Territory) && Evaluate(key, status).CanAttempt)
         {
             // 聊天栏按消息添加时间戳，等点位返回后和状态一起输出。
             pendingEntryPoints = new(key, row.World, visit.Token, status);
             return;
         }
-        PrintEntry(key, row.World, outlook);
+        PrintEntry(new(key, row.World, status, null));
     }
 
-    private void PrintEntry(QueryKey key, string world, HuntOutlook outlook, SpawnPoint[]? points = null)
+    private void PrintEntry(EntryNotice entry)
     {
-        var territory = key.Hunt.Territory;
-        var location = Zone.WithInstance($"{world} · {catalog.ZoneName(territory)}", key.Instance);
-        if (outlook.Triggerable is not { } triggerable)
+        var (key, world, status, points) = entry;
+        // 游戏为每条消息加一次时间戳。短暂等候本次进图的计数快照，断线时仍显示触发状态。
+        var (ready, failure) = EntryFailure?.Invoke(previousZone, enteredAt, status) ?? (true, null);
+        if (!ready && Environment.TickCount64 < entryDeadline)
         {
-            Services.Print($"{location} · {key.Hunt.Name} · {outlook.Message}");
+            pendingNotice = entry;
             return;
         }
-        // 只有首段表示当前状态，后续的「预计可触发」属于预报。
-        var text = outlook.Message;
-        var split = text.IndexOf(" · ", StringComparison.Ordinal);
-        var notice = Services.ChatPrefix()
-            .AddText($"{location} · ").AddUiForeground(key.Hunt.Name, 31).AddText(" · ")
-            .AddUiForeground(split < 0 ? text : text[..split], triggerable ? config.TriggerableColor : config.UntriggerableColor);
-        if (split >= 0) notice.AddText(text[split..]);
+        pendingNotice = null;
+        var outlook = Evaluate(key, status);
+        var territory = key.Hunt.Territory;
+        var location = Zone.WithInstance($"{world} · {catalog.ZoneName(territory)}", key.Instance);
+        var notice = Services.ChatPrefix().AddText($"{location} · ");
+        if (outlook.Triggerable is { } triggerable)
+        {
+            // 只有首段表示当前状态，后续的「预计可触发」属于预报。
+            var text = outlook.Message;
+            var split = text.IndexOf(" · ", StringComparison.Ordinal);
+            notice.AddUiForeground(key.Hunt.Name, 31).AddText(" · ")
+                .AddUiForeground(split < 0 ? text : text[..split], triggerable ? config.TriggerableColor : config.UntriggerableColor);
+            if (split >= 0) notice.AddText(text[split..]);
+        }
+        else notice.AddText($"{key.Hunt.Name} · {outlook.Message}");
+
+        if (ready && failure != null)
+            notice.Add(NewLinePayload.Payload).Append(Services.ChatPrefix().Build()).AddText(failure);
 
         if (outlook.CanAttempt && points is { Length: > 0 } && catalog.Map(territory) is { Id: > 0, SizeFactor: > 0 } info)
         {
@@ -187,7 +207,7 @@ internal sealed partial class HuntQuery : IDisposable
                 notice.Append(point.ChatLink(territory, info.Id));
             }
         }
-        Services.Chat.Print(notice.Build());
+        Services.PrintEntry(config, notice.Build());
     }
 
     private void RefreshVisibleResults()

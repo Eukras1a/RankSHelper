@@ -2,6 +2,15 @@ namespace RankSHelper;
 
 internal sealed partial class CounterSync
 {
+    internal RoundBoundary? LastFailure(Zone zone, long entered, TriggerWindow current, long deathAt)
+    {
+        if (boundaries.GetValueOrDefault(zone) is not { Outcome: "failed", Ended: > 0 } last ||
+            last.Ended > entered || last.Ended < deathAt || last.Ended < current.Open ||
+            KnownWindow(zone, current) is not { } window || last.Ended < window.Open ||
+            SeenSince(zone, window.Open)) return null;
+        return last;
+    }
+
     private void ResumeOfflineFailures(Zone zone)
     {
         if (pending.ContainsKey(zone)) return;
@@ -17,23 +26,9 @@ internal sealed partial class CounterSync
         if (!HuntRules.CanReportFailure(zone.Territory)) return "当前地图不支持报告「寄了」。";
         if (IsFinishing(zone)) return "本轮正在等待结算。";
         var discards = HuntRules.DiscardsRequired(zone.Territory);
-        var minions = HuntRules.MinionsRequired(zone.Territory);
-        if (minions > 0)
+        if (HuntRules.MinionsRequired(zone.Territory) > 0)
         {
-            if (zone != Field.Zone || CounterMonitor.Location(Services.CurrentZone) != zone)
-                return "请等待当前分线的现场计数。";
-            if (Field.Nearby < minions) return $"周围 {FieldCounters.Radius} 米内需至少 {minions} 人携带小异亚。";
-            if (!Ready || zone.World != world) return "请等待计数服务连接后再报告。";
-            if (!supportsMinionFailure) return "当前计数服务尚不支持狭缝报告「寄了」。";
-            if (sentLocation != zone) return "正在同步当前分线。";
-            if (Field.Spawn != 0 || Field.Timing.SeenAt > 0) return "本线已目击狭缝。";
-            if (!Field.Timing.Ready || KnownWindow(zone, Field.Timing.Window) is not { } window)
-                return "正在确认当前分线的触发状态。";
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (now < window.Open) return "当前分线不可触发。";
-            if (SeenSince(zone, window.Open)) return "本线已触发狭缝。";
-            if (RecentMinionFailure(zone, now))
-                return "本线已报告过触发失败，请稍后再试。";
+            if (MinionUnavailable(zone, call: false) is { } reason) return reason;
         }
         else if (discards > 0)
         {
@@ -86,10 +81,7 @@ internal sealed partial class CounterSync
         if (HuntRules.MinionsRequired(zone.Territory) > 0)
         {
             // 人数只在现场扫描当下有效，断线不补发，也不创建个人计数。
-            var window = KnownWindow(zone, Field.Timing.Window)!;
-            reportedAttempts[zone] = window.Open;
-            socket!.Send(new { type = "MinionFailure", zone, epoch = Epoch(zone), at = now,
-                nearby = Field.Nearby, window });
+            SendMinionReport(zone, now, call: false);
             return;
         }
         // 舍弃事件已逐笔上报，收到分轮回执后再按事件时间划分本机记录。
