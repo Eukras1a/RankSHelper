@@ -137,7 +137,7 @@ public sealed class Plugin : IDalamudPlugin
         Services.Plugin.UiBuilder.OpenMainUi -= main.ToggleMain;
         Services.Plugin.UiBuilder.OpenConfigUi -= main.ToggleMain;
         mapCommands.Dispose();
-        Services.EntryFormat.Dispose();
+        Services.NoticeFormat.Dispose();
         foreach (var name in commands) Services.Commands.RemoveHandler(name);
         counter.CountChanged -= monitor.OnCount;
         sync.CounterUpdated -= monitor.RefreshCounter;

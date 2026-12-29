@@ -50,19 +50,33 @@ internal sealed record EarlyAction(string EventId, Zone Zone, long At, string Ki
     }
 }
 
-internal sealed record MinionCallNotice(Zone Zone, int Nearby)
+internal sealed record MinionCallNotice(Zone Zone, int Nearby, string? Reporter)
 {
     internal const int CooldownMs = 30_000;
 
     internal static MinionCallNotice? Read(CounterReply reply) =>
         reply.Zone is { World: > 0 and <= 65535, Instance: <= 9 } zone &&
         reply.Nearby is >= 0 and var nearby && nearby < HuntRules.MinionsRequired(zone.Territory)
-            ? new(zone, nearby) : null;
+            ? new(zone, nearby, reply.Reporter) : null;
 
     internal string Format(string world, string map)
     {
         var place = Zone.WithInstance($"{world}-{map}", Zone.Instance);
-        return $"狭缝摇人 · {place} - {Nearby}/{HuntRules.MinionsRequired(Zone.Territory)} 人";
+        var text = $"狭缝摇人 · {place} - {Nearby}/{HuntRules.MinionsRequired(Zone.Territory)} 人";
+        if (Reporter is null or { Length: > 128 } || Reporter.Any(char.IsControl)) return text;
+        var parts = Reporter.Split('@');
+        return parts.Length == 2 && !parts.Any(string.IsNullOrWhiteSpace) ? $"{text} · 发起者 {Reporter}" : text;
+    }
+}
+
+// 仅供当前周期列表与进图提示使用，不作为本机计数的结算边界。
+internal sealed record CycleFailure(Zone Zone, long At, string Source, string? Reporter = null, bool? Auto = null)
+{
+    internal static string FormatLast(Zone zone, long at, string world, string map)
+    {
+        var place = Zone.WithInstance($"{world}-{map}", zone.Instance);
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(at).ToLocalTime();
+        return $"{place} · 上次寄了 {time:MM-dd HH:mm:ss}";
     }
 }
 
@@ -70,12 +84,7 @@ internal sealed record RoundBoundary(Zone Zone, long Id, long Ended, string? Out
 {
     public TriggerWindow? DeathWindow { get; init; }
 
-    internal string LastFailureText(string world, string map)
-    {
-        var place = Zone.WithInstance($"{world}-{map}", Zone.Instance);
-        var time = DateTimeOffset.FromUnixTimeMilliseconds(Ended).ToLocalTime();
-        return $"{place} · 上次寄了 {time:MM-dd HH:mm:ss}";
-    }
+    internal string LastFailureText(string world, string map) => CycleFailure.FormatLast(Zone, Ended, world, map);
 }
 internal sealed class CounterReply
 {
@@ -87,6 +96,11 @@ internal sealed class CounterReply
     public Zone? Zone { get; init; }
     public CounterRound? Round { get; init; }
     public CounterRound[] Active { get; init; } = [];
+    public uint World { get; init; }
+    public bool SupportsCycleFailures { get; init; }
+    public bool TrackerAttempts { get; init; }
+    public bool SilverFailuresReady { get; init; }
+    public CycleFailure[] CycleFailures { get; init; } = [];
     public RoundBoundary[] Boundaries { get; init; } = [];
     public RoundBoundary? Boundary { get; init; }
     public CounterRound? Next { get; init; }
@@ -98,6 +112,7 @@ internal sealed class CounterReply
     public bool SupportsMinionFailure { get; init; }
     public bool SupportsMinionCall { get; init; }
     public int? Nearby { get; init; }
+    public string? Reporter { get; init; }
     public int? MinionCallCooldownMs { get; init; }
     public bool SupportsCraftCounts { get; init; }
     public bool SupportsEarlyActions { get; init; }

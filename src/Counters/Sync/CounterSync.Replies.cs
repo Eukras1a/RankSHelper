@@ -10,6 +10,9 @@ internal sealed partial class CounterSync
             case "Snapshot":
                 ApplySnapshot(reply);
                 break;
+            case "CycleFailures" when Ready && SupportsCycleFailures && reply.World == world:
+                ApplyCycleFailures(reply);
+                break;
             case "Counter" when reply.Round is { } row && row.Zone.World == world:
                 if (reply.Boundary != null) ApplyBoundary(reply.Boundary);
                 SetActive(row);
@@ -149,8 +152,18 @@ internal sealed partial class CounterSync
         if (removed > 0) OutboxChanged();
     }
 
+    private void ApplyCycleFailures(CounterReply reply)
+    {
+        SilverFailuresReady = SupportsCycleFailures && reply.SilverFailuresReady;
+        CycleFailures = !SupportsCycleFailures ? [] : reply.CycleFailures
+            .Where(row => row.Zone.World == world && HuntRules.CanReportFailure(row.Zone.Territory) && row.Zone.Instance <= 9 &&
+                row.At is > 0 and <= 253402300799999 && row.Source is "helper" or "silver")
+            .OrderByDescending(row => row.At).ToArray();
+    }
+
     private void ApplySnapshot(CounterReply reply)
     {
+        TrackerAttempts = reply.Protocol >= 2 && reply.TrackerAttempts;
         if (reply.Protocol < 2)
         {
             ConnectionState = CounterConnectionState.Outdated;
@@ -164,6 +177,8 @@ internal sealed partial class CounterSync
         sortedActive = null;
         queuedCounts.Clear();
         ConnectionState = CounterConnectionState.Connected;
+        SupportsCycleFailures = reply.SupportsCycleFailures;
+        ApplyCycleFailures(reply);
         supportsKillWindows = reply.SupportsKillWindows;
         supportsGatherWindows = reply.SupportsGatherWindows;
         supportsPendingWindow = reply.SupportsPendingWindow;

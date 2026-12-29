@@ -153,9 +153,9 @@ internal sealed class MainWindow(Configuration config, HuntCatalog catalog, Kill
             {
                 if (UiWidgets.SidebarNavItem(id, icon, label, activeTab == page, rowHeight, badge)) activeTab = page;
             }
-            var activeCount = sync.Ready && sync.Active.Count > 0 ? sync.Active.Count.ToString() : null;
+            var cycleCount = cyclesPage.ActiveCount(Services.CurrentZone.World);
             Tab(NavTab.Counter, "##nav_counter", FontAwesomeIcon.Bullseye, "实时计数");
-            Tab(NavTab.Cycles, "##nav_cycles", FontAwesomeIcon.Bolt, "触发周期", activeCount);
+            Tab(NavTab.Cycles, "##nav_cycles", FontAwesomeIcon.Bolt, "触发周期", cycleCount > 0 ? cycleCount.ToString() : null);
             Tab(NavTab.Discard, "##nav_discard", FontAwesomeIcon.TrashAlt, "物品舍弃");
             Tab(NavTab.Pets, "##nav_pets", FontAwesomeIcon.Paw, "宠物设置");
             Tab(NavTab.Population, "##nav_pop", FontAwesomeIcon.Users, "地图人数");

@@ -6,20 +6,17 @@ using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 
 namespace RankSHelper;
 
-// 部队频道的游戏模板会在空发送者前后加上「[部队]<>」。保留消息的频道和时间戳，
-// 仅在聊天栏排版时，对本插件发出的进图消息使用不带发送者的正文模板。
-internal sealed unsafe class EntryChatFormat : IDisposable
+// 保留实际频道和时间戳。仅在聊天栏排版时，给小助手的本机消息套用不含发送者的正文模板。
+internal sealed unsafe class NoticeChatFormat : IDisposable
 {
     private Hook<RaptureLogModule.Delegates.FormatLogMessage>? hook;
-    private bool attempted;
+    private bool? available;
     // 各聊天标签页会分别排版，切换标签页还可能重排。同一条消息不能在第一次匹配时移除。
-    private readonly byte[]?[] entries = new byte[32][];
+    private readonly XivChatEntry?[] entries = new XivChatEntry[256];
     private int next;
 
-    internal bool Enable()
+    private bool Enable()
     {
-        if (attempted) return hook != null;
-        attempted = true;
         try
         {
             var address = RaptureLogModule.Addresses.FormatLogMessage.Value;
@@ -29,38 +26,39 @@ internal sealed unsafe class EntryChatFormat : IDisposable
                 hook.Enable();
                 return true;
             }
-            Services.Log.Warning("当前游戏版本无法调整部队频道进图消息排版，改用本机默语");
+            Services.Log.Warning("当前游戏版本无法隐藏频道前缀，改用本机默语");
         }
         catch (Exception ex)
         {
             hook?.Dispose();
             hook = null;
-            Services.Log.Warning(ex, "部队频道进图消息排版不可用，改用本机默语");
+            Services.Log.Warning(ex, "无法隐藏频道前缀，改用本机默语");
         }
         return false;
     }
 
-    internal XivChatEntry Prepare(SeString message, bool available)
+    internal XivChatEntry Prepare(XivChatType channel, SeString message)
     {
-        if (!available) return new() { Type = XivChatType.Echo, Message = message };
-        var entry = new XivChatEntry { Type = XivChatType.FreeCompany, Message = message };
-        entries[next] = entry.MessageBytes;
+        if (!(available ??= Enable())) return new() { Type = XivChatType.Echo, Message = message };
+        var entry = new XivChatEntry { Type = channel, Message = message };
+        entries[next] = entry;
         next = (next + 1) % entries.Length;
         return entry;
     }
 
     internal uint Template(uint kind, ReadOnlySpan<byte> sender, ReadOnlySpan<byte> message)
     {
-        if (kind != (uint)XivChatType.FreeCompany || !sender.IsEmpty || message.IsEmpty) return kind;
+        if (!sender.IsEmpty || message.IsEmpty) return kind;
         foreach (var entry in entries)
-            if (entry != null && message.SequenceEqual(entry)) return (uint)XivChatType.Echo;
+            if (entry?.Type is { } channel && (uint)channel == kind && message.SequenceEqual(entry.MessageBytes))
+                return (uint)XivChatType.Echo;
         return kind;
     }
 
     private uint Format(RaptureLogModule* log, uint kind, Utf8String* sender, Utf8String* message,
         int* timestamp, void* args, Utf8String* output, int tab)
     {
-        if (kind == (uint)XivChatType.FreeCompany && message != null)
+        if (message != null && kind <= ushort.MaxValue && NoticeChannels.HasSender((XivChatType)kind))
             kind = Template(kind, sender == null ? default : sender->AsSpan(), message->AsSpan());
         return hook!.OriginalDisposeSafe(log, kind, sender, message, timestamp, args, output, tab);
     }

@@ -9,6 +9,7 @@ namespace RankSHelper;
 internal sealed class CounterWidgets(CounterSync sync, HuntCatalog catalog, Configuration config, CounterFont font)
 {
     private const string HudSeparator = " - ";
+    internal const string TrackerNotice = "Hunt Tracker 寄录会公开你的角色名和母服。";
     private readonly Dictionary<(Zone Zone, bool Hud), string> locations = [];
     internal IFontHandle Font => font.Handle;
 
@@ -48,8 +49,9 @@ internal sealed class CounterWidgets(CounterSync sync, HuntCatalog catalog, Conf
             else sync.ReportFailure();
         }
         if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) return;
-        var hint = reason ?? (call ? $"向全服发送本线地图和 {FieldCounters.Radius} 米内携带小异亚的人数，所有人共享 30 秒冷却。"
-            : required > 0 ? "报告本线狭缝触发失败，仅发送简讯" : "报告本线本轮失败，本周期继续累计");
+        var hint = reason ?? (call ? $"向全服发送你的角色名@原属服务器、当前地图和分线、{FieldCounters.Radius} 米内携带小异亚的人数。\n所有人共享 30 秒冷却。"
+            : required > 0 ? "报告本线狭缝触发失败，游戏内仅发送简讯" : "报告本线本轮失败，本周期继续累计");
+        if (!call && sync.TrackerAttempts) hint += "\n" + TrackerNotice;
         if (hudHeight.HasValue) Tooltip(hint);
         else ImGui.SetTooltip(hint);
     }

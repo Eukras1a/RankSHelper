@@ -138,6 +138,7 @@ internal sealed class CounterPage(Configuration config, HuntCatalog catalog, Kil
             config.AutoReportFailure = enabled;
             config.Save();
         }
+        if (sync.TrackerAttempts && ImGui.IsItemHovered()) ImGui.SetTooltip(CounterWidgets.TrackerNotice);
     }
 
     private void DrawMessageChoices()

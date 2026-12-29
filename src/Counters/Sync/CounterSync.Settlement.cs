@@ -2,13 +2,15 @@ namespace RankSHelper;
 
 internal sealed partial class CounterSync
 {
-    internal RoundBoundary? LastFailure(Zone zone, long entered, TriggerWindow current, long deathAt)
+    internal long? LastFailure(Zone zone, long entered, TriggerWindow current, long deathAt)
     {
-        if (boundaries.GetValueOrDefault(zone) is not { Outcome: "failed", Ended: > 0 } last ||
-            last.Ended > entered || last.Ended < deathAt || last.Ended < current.Open ||
-            KnownWindow(zone, current) is not { } window || last.Ended < window.Open ||
-            SeenSince(zone, window.Open)) return null;
-        return last;
+        if (KnownWindow(zone, current) is not { } window || SeenSince(zone, window.Open)) return null;
+        var from = Math.Max(deathAt, Math.Max(current.Open, window.Open));
+        if (SupportsCycleFailures)
+            return CycleFailures.FirstOrDefault(row => row.Zone == zone && row.At >= from && row.At <= entered)?.At;
+        return HuntRules.CanReportFailure(zone.Territory) &&
+            boundaries.GetValueOrDefault(zone) is { Outcome: "failed" } last && last.Ended >= from &&
+            last.Ended <= entered ? last.Ended : null;
     }
 
     private void ResumeOfflineFailures(Zone zone)
@@ -101,7 +103,7 @@ internal sealed partial class CounterSync
             localAttemptEnds[zone] = now;
             PrintLocal(zone, "failed", submitted, now);
             if (!offlineFailures.TryGetValue(zone, out var queue)) offlineFailures[zone] = queue = new();
-            queue.Enqueue(new(Epoch(zone), submitted, now));
+            queue.Enqueue(new(Epoch(zone), submitted, now, Offline: true));
             local.Sessions[zone] = submitted.NextAttempt();
             RoundFinished?.Invoke(zone);
         }
@@ -141,7 +143,7 @@ internal sealed partial class CounterSync
             if (!pending.ContainsKey(zone)) return;
         }
         if (!discard && finish.Submitted is { Counts.Count: > 0 } submitted) SendCounts(zone, submitted, finish.Epoch);
-        socket!.Send(new { type = "Finish", zone, epoch = finish.Epoch, outcome = "failed", finish.At, window = timing.Window });
+        socket!.Send(new { type = "Finish", zone, epoch = finish.Epoch, outcome = "failed", finish.At, window = timing.Window, finish.Offline });
         sentFinishes.Add(zone);
     }
 

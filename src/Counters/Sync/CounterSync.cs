@@ -4,7 +4,7 @@ internal enum CounterConnectionState { WaitingForLogin, Connecting, Connected, D
 
 internal sealed partial class CounterSync(Configuration config, KillCounter local, Uri endpoint, string token, HuntQuery query, CounterMessages messages) : IDisposable
 {
-    private sealed record PendingFinish(long Epoch, KillCounter.Session? Submitted, long At, bool Automatic = false);
+    private sealed record PendingFinish(long Epoch, KillCounter.Session? Submitted, long At, bool Automatic = false, bool Offline = false);
     private readonly Dictionary<Zone, RoundBoundary> boundaries = [];
     private readonly Dictionary<Zone, long> localAttemptEnds = [];
     private readonly Dictionary<Zone, (uint Id, long At)> recentSpawns = [];
@@ -35,6 +35,10 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
     private DateTime nextFailureReport;
     internal CounterConnectionState ConnectionState { get; private set; } = CounterConnectionState.WaitingForLogin;
     internal bool Ready => ConnectionState == CounterConnectionState.Connected;
+    internal bool SupportsCycleFailures { get; private set; }
+    internal bool TrackerAttempts { get; private set; }
+    internal bool SilverFailuresReady { get; private set; }
+    internal CycleFailure[] CycleFailures { get; private set; } = [];
     internal bool SupportsCraftCounts { get; private set; }
     internal bool CanSync(Zone zone) => Ready && zone.World == world &&
         (SupportsCraftCounts || !HuntRules.IsCraftTerritory(zone.Territory));
@@ -140,12 +144,17 @@ internal sealed partial class CounterSync(Configuration config, KillCounter loca
         else socket?.Dispose();
         socket = null;
         queuedCounts.Clear();
+        // 断线前仍在等计时或回执的点寄，换连接后只能补结算。
+        foreach (var (zone, finish) in pending.ToArray())
+            pending[zone] = finish with { Offline = true };
         sentFinishes.Clear();
         sentDiscards.Clear();
         stagedDiscards.Clear();
         supportsPendingWindow = supportsDiscardFailure = supportsMinionFailure = supportsMinionCall = supportsSilentSightings = false;
         supportsScopedDetails = supportsEarlyActions = supportsUntimedDiscards = false;
         supportsKillWindows = supportsGatherWindows = false;
+        SupportsCycleFailures = SilverFailuresReady = TrackerAttempts = false;
+        CycleFailures = [];
         SupportsCraftCounts = false;
         sentCountWindows.Clear();
         sentLocation = null;

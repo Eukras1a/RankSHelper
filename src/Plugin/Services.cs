@@ -28,7 +28,7 @@ internal sealed class Services
 
     internal static Zone CurrentZone => Client.IsLoggedIn && Player.IsLoaded
         ? new(Player.CurrentWorld.RowId, Client.TerritoryType, Client.Instance) : default;
-    internal static void Print(string message) => Chat.Print(CounterDetail.Prefix + message);
+    internal static void Print(string message) => PrintMessage(XivChatType.None, CounterDetail.Prefix + message);
     internal static string Character
     {
         get
@@ -42,29 +42,20 @@ internal sealed class Services
     internal static SeStringBuilder ChatPrefix() => new SeStringBuilder()
         .AddUiForeground(1).AddText("[").AddUiForeground(35).AddText("S怪小助手").AddUiForegroundOff().AddText("] ");
 
-    internal static readonly EntryChatFormat EntryFormat = new();
+    internal static readonly NoticeChatFormat NoticeFormat = new();
 
-    internal static void PrintEntry(Configuration config, SeString message)
-    {
-        var channel = config.NoticeChannel == XivChatType.None ? Plugin?.GeneralChatType : config.NoticeChannel;
-        if (channel != XivChatType.FreeCompany)
-        {
-            PrintNotice(config, message);
-            return;
-        }
-        Chat.Print(EntryFormat.Prepare(message, EntryFormat.Enable()));
-    }
+    internal static void PrintNotice(Configuration config, string message) =>
+        PrintMessage(config.NoticeChannel, CounterDetail.Prefix + message);
 
-    internal static void PrintNotice(Configuration config, string message)
-    {
-        if (config.NoticeChannel == XivChatType.None) Print(message);
-        else PrintNotice(config, (SeString)(CounterDetail.Prefix + message));
-    }
+    internal static void PrintNotice(Configuration config, SeString message) =>
+        PrintMessage(config.NoticeChannel, message);
 
-    internal static void PrintNotice(Configuration config, SeString message)
+    private static void PrintMessage(XivChatType channel, SeString message)
     {
-        if (config.NoticeChannel == XivChatType.None) Chat.Print(message);
-        else Chat.Print(new XivChatEntry { Type = config.NoticeChannel, Message = message });
+        var effective = channel == XivChatType.None ? Plugin?.GeneralChatType ?? XivChatType.None : channel;
+        if (NoticeChannels.HasSender(effective)) Chat.Print(NoticeFormat.Prepare(effective, message));
+        else if (channel == XivChatType.None) Chat.Print(message);
+        else Chat.Print(new XivChatEntry { Type = channel, Message = message });
     }
 
     internal static void PrintOutcome(Configuration config, string message, ushort color) => PrintNotice(config,

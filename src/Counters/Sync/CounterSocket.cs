@@ -25,7 +25,7 @@ internal sealed class CounterSocket : IDisposable
     {
         object watch = act
             ? new { type = "Watch", world, player, protocol = 2, zone = location, client = "act", device, observer }
-            : new { type = "Watch", world, player, protocol = 2, zone = location };
+            : new { type = "Watch", world, player, protocol = 2, zone = location, cycleFailures = true };
         Completion = Task.Run(() => Run(endpoint, token, watch));
     }
 

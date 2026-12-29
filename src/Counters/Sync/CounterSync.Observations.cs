@@ -2,6 +2,8 @@ namespace RankSHelper;
 
 internal sealed partial class CounterSync
 {
+    private readonly Dictionary<Zone, long> nextLocalEarlyNotice = [];
+
     private void OutboxChanged()
     {
         outboxChanged = true;
@@ -80,8 +82,12 @@ internal sealed partial class CounterSync
             if (supportsUntimedDiscards && CanSync(zone) && sentLocation == zone && Services.Player.ContentId == contentId)
                 socket!.Send(new { type = "EarlyAction", timingUnknown = true, eventId = Guid.NewGuid().ToString("N"),
                     zone, at = now, kind = "discard", target = rule.Item, quantity });
-            else if (CounterNotice.Early(zone) is { } notice)
+            else if (now >= nextLocalEarlyNotice.GetValueOrDefault(zone) && (config.BriefFilter & BriefKind.Early) != 0 &&
+                     CounterNotice.Early(zone) is { } notice)
+            {
                 messages.Brief(notice);
+                nextLocalEarlyNotice[zone] = now + 60_000;
+            }
             return;
         }
         if (window != null && now < window.Open)

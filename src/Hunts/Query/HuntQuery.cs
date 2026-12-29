@@ -157,7 +157,7 @@ internal sealed partial class HuntQuery : IDisposable
         if (row.Status is not { } status)
         {
             var location = Zone.WithInstance($"{row.World} · {catalog.ZoneName(key.Hunt.Territory)}", key.Instance);
-            Services.PrintEntry(config, Services.ChatPrefix()
+            Services.PrintNotice(config, Services.ChatPrefix()
                 .AddText($"{location} · {key.Hunt.Name} · {row.Error ?? "熊站查询失败"}").Build());
             return;
         }
@@ -207,7 +207,7 @@ internal sealed partial class HuntQuery : IDisposable
                 notice.Append(point.ChatLink(territory, info.Id));
             }
         }
-        Services.PrintEntry(config, notice.Build());
+        Services.PrintNotice(config, notice.Build());
     }
 
     private void RefreshVisibleResults()

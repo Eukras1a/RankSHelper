@@ -96,6 +96,11 @@ internal static class NoticeChannels
         Options.Add(XivChatType.CrossLinkShell1, "跨服贝 1");
         for (ushort i = 0; i < 7; i++) Options.Add(XivChatType.CrossLinkShell2 + i, $"跨服贝 {i + 2}");
     }
+
+    // 只处理推送设置中含发送者的频道。默语和四种系统提示原本就只显示正文。
+    internal static bool HasSender(XivChatType channel) =>
+        channel is not (XivChatType.None or XivChatType.Echo or XivChatType.SystemMessage or
+            XivChatType.Notice or XivChatType.Urgent or XivChatType.Alarm) && Options.ContainsKey(channel);
 }
 
 [Serializable]

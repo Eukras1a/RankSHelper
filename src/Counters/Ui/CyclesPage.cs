@@ -9,6 +9,12 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
 {
     private readonly HashSet<long> expandedCycles = [];
     private readonly HashSet<long> seenCycles = [];
+    private CycleFailure[]? failureSnapshot;
+    private CycleFailure[][] failureGroups = [];
+    private uint failureWorld;
+    private int failureCount, failurePage;
+    private Zone? expandedFailures;
+    private bool? showFailures;
 
     internal void Draw()
     {
@@ -25,16 +31,17 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
 
         UiWidgets.Badge(catalog.WorldName(world), UiTheme.GoldBright, UiTheme.GoldSoft, FontAwesomeIcon.Globe);
         ImGui.SameLine();
-        UiWidgets.Badge(sync.Ready ? "全服实时同步" : "离线 · 仅显示本机", sync.Ready ? UiTheme.Success : UiTheme.Warning, sync.Ready ? UiTheme.SuccessSoft : UiTheme.WarningSoft);
+        UiWidgets.Badge(sync.Ready ? "本服实时同步" : "离线 · 仅显示本机", sync.Ready ? UiTheme.Success : UiTheme.Warning, sync.Ready ? UiTheme.SuccessSoft : UiTheme.WarningSoft);
         ImGui.Spacing();
 
         if (sync.Ready)
         {
             var rows = sync.SortedActive;
+            if (sync.SupportsCycleFailures && DrawFailureTab(world, rows.Length)) return;
             if (rows.Length == 0)
             {
                 UiWidgets.BeginCard("cyc_empty", accentLeft: UiTheme.TextMuted);
-                ImGui.TextColored(UiTheme.TextMuted, "当前服务器暂无进行中的触发周期。");
+                ImGui.TextColored(UiTheme.TextMuted, "当前服务器暂无进行中的计数。");
                 UiWidgets.EndCard();
                 return;
             }
@@ -75,9 +82,116 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
         }
     }
 
+    internal int ActiveCount(uint world)
+    {
+        if (!sync.Ready || world == 0) return 0;
+        var count = sync.Active.Count;
+        if (!sync.SupportsCycleFailures) return count;
+        RefreshFailures(world);
+        foreach (var group in failureGroups)
+            if (!sync.Active.ContainsKey(group[0].Zone)) count++;
+        return count;
+    }
+
+    private void RefreshFailures(uint world)
+    {
+        // 服务端每次整批替换。按最新一次失败的时间排列分线，同一分线内也保持倒序。
+        if (failureWorld != world || failureSnapshot != sync.CycleFailures)
+        {
+            failureWorld = world;
+            failureSnapshot = sync.CycleFailures;
+            failureGroups = failureSnapshot.Where(r => r.Zone.World == world)
+                .GroupBy(r => r.Zone).Select(g => g.ToArray()).ToArray();
+            failureCount = failureGroups.Sum(group => group.Length);
+            if (!failureGroups.Any(group => group[0].Zone == expandedFailures)) expandedFailures = null;
+        }
+    }
+
+    private bool DrawFailureTab(uint world, int active)
+    {
+        RefreshFailures(world);
+        var failures = showFailures ?? (active == 0 && failureCount > 0);
+        var size = new Vector2(MathF.Floor((UiWidgets.AvailWidth - ImGui.GetStyle().ItemSpacing.X) / 2), 0);
+        if (UiWidgets.ActionButton("##cyc_counts", $"触发计数（{active}）",
+                variant: failures ? ButtonVariant.Secondary : ButtonVariant.Primary, size: size))
+            showFailures = failures = false;
+        ImGui.SameLine();
+        if (UiWidgets.ActionButton("##cyc_failures", $"失败记录（{failureCount}）",
+                variant: failures ? ButtonVariant.Primary : ButtonVariant.Secondary, size: size))
+            showFailures = failures = true;
+        ImGui.Spacing();
+        if (!failures) return false;
+
+        if (!sync.SilverFailuresReady)
+            ImGui.TextColored(UiTheme.Warning, "银山雀儿暂未同步，记录可能不完整。");
+        if (failureCount == 0)
+            ImGui.TextColored(UiTheme.TextSecondary, "本服当前触发周期内暂无失败记录。");
+        foreach (var group in failureGroups) DrawFailureGroup(group);
+        return true;
+    }
+
+    private void DrawFailureGroup(CycleFailure[] rows)
+    {
+        var zone = rows[0].Zone;
+        var width = UiWidgets.BeginCard($"cyc_fail_{zone}", zone == Services.CurrentZone ? UiTheme.Gold : UiTheme.Aether);
+        var map = catalog.ZoneName(zone.Territory);
+        var hunt = catalog.ForTerritory(zone.Territory)?.Name;
+        var title = $"{Zone.WithInstance(hunt ?? map, zone.Instance)} · 共 {rows.Length} 次";
+        var fullTitle = $"{title} · {map}";
+        var separateMap = hunt != null && ImGui.CalcTextSize(fullTitle).X + UiTheme.Px(22f) > width;
+        if (hunt != null && !separateMap) title = fullTitle;
+        var expanded = rows.Length > 1 && expandedFailures == zone;
+        if (rows.Length == 1) ImGui.TextColored(UiTheme.TextPrimary, title);
+        else if (UiWidgets.Foldout("##expand", title, ref expanded))
+        {
+            expandedFailures = expanded ? zone : null;
+            failurePage = 0;
+        }
+        if (separateMap) ImGui.TextColored(UiTheme.TextSecondary, map);
+
+        const int pageSize = 6;
+        var last = (rows.Length - 1) / pageSize;
+        if (expanded) failurePage = Math.Min(failurePage, last);
+        var start = expanded ? failurePage * pageSize : 0;
+        var end = expanded ? Math.Min(rows.Length, start + pageSize) : 1;
+        for (var i = start; i < end; i++)
+        {
+            var row = rows[i];
+            var time = DateTimeOffset.FromUnixTimeMilliseconds(row.At).ToLocalTime();
+            var silver = row.Source == "silver";
+            var mode = row.Auto switch { true => " · 自动", false => " · 手动", null => "" };
+            var source = (silver ? "银山雀儿" : "小助手") + mode;
+            var reporter = string.IsNullOrWhiteSpace(row.Reporter) ? "匿名" : row.Reporter;
+            var right = ImGui.GetCursorScreenPos().X + width;
+            ImGui.TextColored(UiTheme.TextSecondary, $"{time:MM-dd HH:mm:ss}");
+            ImGui.SameLine();
+            ImGui.TextColored(silver ? UiTheme.Aether : UiTheme.GoldBright, source);
+            if (ImGui.GetItemRectMax().X + ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize(reporter).X <= right)
+                ImGui.SameLine();
+            ImGui.TextColored(UiTheme.TextPrimary, reporter);
+        }
+        if (expanded && last > 0)
+        {
+            if (UiWidgets.ActionButton("##newer", "上一页", disabled: failurePage == 0)) failurePage--;
+            ImGui.SameLine();
+            ImGui.TextUnformatted($"{failurePage + 1} / {last + 1}");
+            ImGui.SameLine();
+            if (UiWidgets.ActionButton("##older", "下一页", disabled: failurePage == last)) failurePage++;
+        }
+        UiWidgets.EndCard();
+    }
+
     private void DrawCycleCard(CounterRound row, bool expanded, Action onToggle)
     {
-        var accent = row.Failures > 0 ? UiTheme.Danger : row.Window != null ? UiTheme.Aether : UiTheme.Gold;
+        // 只合并展示次数。结算、贡献和本轮进度仍使用原生计数。
+        var failures = row.Failures;
+        if (sync.SupportsCycleFailures)
+        {
+            failures = 0;
+            foreach (var group in failureGroups)
+                if (group[0].Zone == row.Zone) { failures = group.Length; break; }
+        }
+        var accent = failures > 0 ? UiTheme.Danger : row.Window != null ? UiTheme.Aether : UiTheme.Gold;
 
         UiWidgets.BeginCard($"cycle_{row.Id}", accentLeft: accent);
         var availW = UiWidgets.AvailWidth;
@@ -98,9 +212,9 @@ internal sealed class CyclesPage(HuntCatalog catalog, KillCounter counter, Count
         draw.AddRectFilled(badgePos, badgePos + new Vector2(badgeW, badgeH), UiTheme.U32(UiTheme.GoldSoft), badgeH * 0.5f);
         draw.AddText(badgePos + new Vector2(UiTheme.Px(8f), UiTheme.Px(3f)), UiTheme.U32(UiTheme.GoldBright), totalStr);
 
-        if (row.Failures > 0)
+        if (failures > 0)
         {
-            var failStr = $"已寄 {row.Failures}";
+            var failStr = $"已寄 {failures}";
             var failSize = ImGui.CalcTextSize(failStr);
             var fW = failSize.X + UiTheme.Px(14f);
             var fPos = new Vector2(badgePos.X - fW - UiTheme.Px(6f), badgePos.Y);

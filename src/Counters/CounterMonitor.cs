@@ -46,7 +46,7 @@ internal sealed class CounterMonitor(HuntCatalog catalog, CounterSync sync, Coun
         if (sync.LastFailure(zone, entered, current, status.DeathAt) is not { } last ||
             sync.Field.Zone == zone && sync.Field.LastSeenAt >= current.Open || FindSpawn(zone) != 0)
             return (true, null);
-        return (true, last.LastFailureText(catalog.WorldName(zone.World), catalog.ZoneName(zone.Territory)));
+        return (true, CycleFailure.FormatLast(zone, last, catalog.WorldName(zone.World), catalog.ZoneName(zone.Territory)));
     }
 
     internal void Update(Zone zone)
