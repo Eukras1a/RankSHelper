@@ -4,7 +4,7 @@
   
 ## 卫月版
   
-   ```text
+   ```
    https://eukrasia.top/main/pluginmaster.json
    ```
   
